@@ -64,11 +64,13 @@ import {
   Globe,
   KeyRound,
   Mail,
-  ArrowLeft,
+  UserPlus,
+  Briefcase,
+  Edit3,
 } from 'lucide-react';
 
 // ============================================================================
-// FIREBASE INITIALIZATION (MANDATORY ENVIRONMENT CONFIG)
+// FIREBASE INITIALIZATION
 // ============================================================================
 
 const firebaseConfig = {
@@ -586,6 +588,17 @@ function getMaxSpecialSlots(level) {
   return 0;
 }
 
+function getFacilityHirelingCap(inst, catalogItem) {
+  if (!catalogItem) return 1;
+  let cap = catalogItem.hirelings || 1;
+  if (inst?.space === 'Vast') {
+    if (catalogItem.id === 'library') cap += 1;
+    if (catalogItem.id === 'workshop') cap += 2;
+    if (catalogItem.id === 'pub') cap += 3;
+  }
+  return cap;
+}
+
 function generateId() {
   return Math.random().toString(36).substring(2, 10);
 }
@@ -610,23 +623,98 @@ function normalizeCampaignCode(code) {
     .slice(0, 12);
 }
 
-// ============================================================================
-// PRESET TEMPLATES
-// ============================================================================
-
-const PRESET_TEMPLATES = {
-  starter_keep: {
-    bastionName: '',
-    ownerName: '',
+function createBlankBastionState(ownerName = '') {
+  return {
+    bastionName: 'Unnamed Bastion',
+    ownerName,
     characterLevel: 5,
     treasury: 0,
     defenders: 0,
     turnCount: 1,
     dmOverride: false,
     campaignCode: '',
+    keyPersonnel: [],
     specialFacilities: [],
     basicFacilities: [],
     chronicle: [],
+  };
+}
+
+// ============================================================================
+// PRESET TEMPLATES
+// ============================================================================
+
+const PRESET_TEMPLATES = {
+  starter_keep: {
+    bastionName: 'Watchtower of Oakhaven',
+    ownerName: 'Ser Rowan Vance',
+    characterLevel: 5,
+    treasury: 850,
+    defenders: 8,
+    turnCount: 1,
+    dmOverride: false,
+    campaignCode: '',
+    keyPersonnel: [
+      {
+        id: 'kp_1',
+        name: 'Sergeant Brenna',
+        role: 'Garrison Commander',
+        specialty: 'Martial Drill & Recruitment',
+        notes: 'Veteran watch officer overseeing the Oakhaven garrison.',
+      },
+      {
+        id: 'kp_2',
+        name: 'Master Torin',
+        role: 'Master Blacksmith',
+        specialty: 'Smith’s Tools • Weapons & Armor',
+        notes: 'Dwarven weaponsmith running the Ember Forge.',
+      },
+      {
+        id: 'kp_3',
+        name: 'Apprentice Pip',
+        role: 'Forge Assistant',
+        specialty: 'Smelting & Maintenance',
+        notes: 'Eager young apprentice learning masterwork metallurgy.',
+      },
+    ],
+    specialFacilities: [
+      {
+        uid: 'sp_1',
+        catalogId: 'barrack',
+        customName: 'Ironshield Barracks',
+        space: 'Roomy',
+        assignedPersonnelIds: ['kp_1'],
+        hirelingNotes: 'Sergeant Brenna & garrison recruits',
+        damaged: false,
+        assignedOrder: 'Recruit',
+      },
+      {
+        uid: 'sp_2',
+        catalogId: 'smithy',
+        customName: 'The Ember Forge',
+        space: 'Roomy',
+        assignedPersonnelIds: ['kp_2', 'kp_3'],
+        hirelingNotes: 'Master Torin & Apprentice Pip',
+        damaged: false,
+        assignedOrder: 'Craft',
+      },
+    ],
+    basicFacilities: [
+      { uid: 'bf_1', typeId: 'bedroom', customName: 'Commander’s Quarters', space: 'Cramped' },
+      { uid: 'bf_2', typeId: 'dining_room', customName: 'Mess Hall', space: 'Roomy' },
+      { uid: 'bf_3', typeId: 'courtyard', customName: 'Training Yard', space: 'Roomy' },
+      { uid: 'bf_4', typeId: 'storage', customName: 'Cellar Vault', space: 'Cramped' },
+    ],
+    chronicle: [
+      {
+        id: 'log_init_1',
+        turn: 1,
+        type: 'milestone',
+        title: 'Charter Granted at Level 5',
+        details: 'Watchtower of Oakhaven established with 2 Special Facilities (Ironshield Barracks, The Ember Forge) and 8 Bastion Defenders.',
+        timestamp: 'Day 1',
+      },
+    ],
   },
   adventurers_guildhall: {
     bastionName: 'The Gilded Griffin Lodge',
@@ -637,12 +725,43 @@ const PRESET_TEMPLATES = {
     turnCount: 6,
     dmOverride: false,
     campaignCode: '',
+    keyPersonnel: [
+      {
+        id: 'kp_g1',
+        name: 'Captain Darian',
+        role: 'Captain of the Guard',
+        specialty: 'Tactics & Fortification',
+        notes: 'Commands the Vast Griffin Guardhouse.',
+      },
+      {
+        id: 'kp_g2',
+        name: 'Quartermaster Hilda',
+        role: 'Master Armorer',
+        specialty: 'Logistics & Ordnance',
+        notes: 'Keeps all defenders outfitted in top-grade steel.',
+      },
+      {
+        id: 'kp_g3',
+        name: 'Adept Vaelen',
+        role: 'Circle Keeper',
+        specialty: 'Arcana & Planar Sigils',
+        notes: 'Maintains the Astral Waystone Chamber.',
+      },
+      {
+        id: 'kp_g4',
+        name: 'Maestro Orpheo',
+        role: 'Stage Director',
+        specialty: 'Performance & Composition',
+        notes: 'Leads the Starlight Amphitheater troupe.',
+      },
+    ],
     specialFacilities: [
       {
         uid: 'sp_g1',
         catalogId: 'barrack',
         customName: 'Griffin Guardhouse',
         space: 'Vast',
+        assignedPersonnelIds: ['kp_g1'],
         hirelingNotes: 'Captain Darian (Enlarged Vast Barracks)',
         damaged: false,
         assignedOrder: 'Recruit',
@@ -652,6 +771,7 @@ const PRESET_TEMPLATES = {
         catalogId: 'armory',
         customName: 'Vault of Blades',
         space: 'Roomy',
+        assignedPersonnelIds: ['kp_g2'],
         hirelingNotes: 'Quartermaster Hilda (Defenders roll d8)',
         damaged: false,
         assignedOrder: 'Trade',
@@ -661,6 +781,7 @@ const PRESET_TEMPLATES = {
         catalogId: 'teleportation_circle',
         customName: 'Astral Waystone Chamber',
         space: 'Roomy',
+        assignedPersonnelIds: ['kp_g3'],
         hirelingNotes: 'Adept Vaelen',
         damaged: false,
         assignedOrder: 'Recruit',
@@ -670,6 +791,7 @@ const PRESET_TEMPLATES = {
         catalogId: 'theater',
         customName: 'The Starlight Amphitheater',
         space: 'Vast',
+        assignedPersonnelIds: ['kp_g4'],
         hirelingNotes: 'Maestro Orpheo & 3 troupe leads',
         damaged: false,
         assignedOrder: 'Empower',
@@ -701,12 +823,43 @@ const PRESET_TEMPLATES = {
     turnCount: 14,
     dmOverride: false,
     campaignCode: '',
+    keyPersonnel: [
+      {
+        id: 'kp_w1',
+        name: 'Scribe Mira',
+        role: 'Arcane Scribe',
+        specialty: 'Calligrapher’s Supplies & Spell Scrolls',
+        notes: 'Assists with ritual transcription in the Starlight Study.',
+      },
+      {
+        id: 'kp_w2',
+        name: 'Head Librarian Fenwick',
+        role: 'Chief Lorekeeper',
+        specialty: 'History & Forgotten Tomes',
+        notes: 'Catalogs rare volumes in the Athenaeum.',
+      },
+      {
+        id: 'kp_w3',
+        name: 'Archivist Ysolde',
+        role: 'Vault Curator',
+        specialty: 'Planar Codices & Relics',
+        notes: 'Guards the Restricted Vault.',
+      },
+      {
+        id: 'kp_w4',
+        name: 'Stargazer Pell',
+        role: 'Astral Astronomer',
+        specialty: 'Navigator’s Tools & Wildspace Charts',
+        notes: 'Monitors celestial alignments at the Oculus.',
+      },
+    ],
     specialFacilities: [
       {
         uid: 'sp_w1',
         catalogId: 'arcane_study',
         customName: 'Starlight Study',
         space: 'Roomy',
+        assignedPersonnelIds: ['kp_w1'],
         hirelingNotes: 'Homunculus "Quill" & Scribe Mira',
         damaged: false,
         assignedOrder: 'Craft',
@@ -716,6 +869,7 @@ const PRESET_TEMPLATES = {
         catalogId: 'library',
         customName: 'Athenaeum of Forgotten Lore',
         space: 'Vast',
+        assignedPersonnelIds: ['kp_w2'],
         hirelingNotes: 'Head Librarian Fenwick & Assistant',
         damaged: false,
         assignedOrder: 'Research',
@@ -725,6 +879,7 @@ const PRESET_TEMPLATES = {
         catalogId: 'archive',
         customName: 'The Restricted Vault',
         space: 'Vast',
+        assignedPersonnelIds: ['kp_w3'],
         hirelingNotes: 'Archivist Ysolde',
         damaged: false,
         assignedOrder: 'Research',
@@ -734,6 +889,7 @@ const PRESET_TEMPLATES = {
         catalogId: 'observatory',
         customName: 'Celestial Oculus',
         space: 'Roomy',
+        assignedPersonnelIds: ['kp_w4'],
         hirelingNotes: 'Stargazer Pell',
         damaged: false,
         assignedOrder: 'Empower',
@@ -743,6 +899,7 @@ const PRESET_TEMPLATES = {
         catalogId: 'teleportation_circle',
         customName: 'Sigil Rotunda',
         space: 'Roomy',
+        assignedPersonnelIds: [],
         hirelingNotes: 'Apprentice Corvus',
         damaged: false,
         assignedOrder: 'Idle',
@@ -764,31 +921,7 @@ const PRESET_TEMPLATES = {
       },
     ],
   },
-  blank_bastion: {
-    bastionName: 'New Bastion Stronghold',
-    ownerName: 'Adventurer',
-    characterLevel: 5,
-    treasury: 1000,
-    defenders: 0,
-    turnCount: 1,
-    dmOverride: false,
-    campaignCode: '',
-    specialFacilities: [],
-    basicFacilities: [
-      { uid: 'bf_b1', typeId: 'bedroom', customName: 'Main Quarters', space: 'Cramped' },
-      { uid: 'bf_b2', typeId: 'courtyard', customName: 'Entry Courtyard', space: 'Roomy' },
-    ],
-    chronicle: [
-      {
-        id: 'log_init_blank',
-        turn: 1,
-        type: 'milestone',
-        title: 'Bastion Groundbreaking',
-        details: 'Land deed secured. Ready to construct Basic and Special Facilities.',
-        timestamp: 'Day 1',
-      },
-    ],
-  },
+  blank_bastion: createBlankBastionState(''),
 };
 
 // ============================================================================
@@ -814,10 +947,10 @@ export default function App() {
   const [bastionSwitcherOpen, setBastionSwitcherOpen] = useState(false);
   const [syncStatus, setSyncStatus] = useState('connecting'); // 'connecting' | 'synced' | 'saving' | 'offline'
 
-  // Active Bastion State (Editable)
+  // Active Bastion State (Starts Completely Blank)
   const [bastion, setBastion] = useState(() => ({
     id: 'primary_bastion',
-    ...JSON.parse(JSON.stringify(PRESET_TEMPLATES.starter_keep)),
+    ...createBlankBastionState(''),
   }));
 
   // Track last synced JSON snapshot to prevent write loops from incoming snapshots
@@ -828,13 +961,20 @@ export default function App() {
   const [campaignCodeInput, setCampaignCodeInput] = useState('');
   const [campaignBastions, setCampaignBastions] = useState([]);
   const [campaignSyncStatus, setCampaignSyncStatus] = useState('idle'); // 'idle' | 'live' | 'error'
-  const [inspectedPartyBastion, setInspectedPartyBastion] = useState(null); // Read-only inspection modal/view
+  const [inspectedPartyBastion, setInspectedPartyBastion] = useState(null);
 
   // UI Navigation & Modal States
   const [activeTab, setActiveTab] = useState('blueprint'); // 'blueprint' | 'catalog' | 'turns' | 'chronicle' | 'party'
-  const [facilitySubTab, setFacilitySubTab] = useState('special'); // 'special' | 'basic'
+  const [facilitySubTab, setFacilitySubTab] = useState('special'); // 'special' | 'basic' | 'personnel'
   const [rulesDrawerOpen, setRulesDrawerOpen] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
+
+  // Key Personnel Form & Edit States
+  const [newPersonName, setNewPersonName] = useState('');
+  const [newPersonRole, setNewPersonRole] = useState('');
+  const [newPersonSpecialty, setNewPersonSpecialty] = useState('');
+  const [newPersonNotes, setNewPersonNotes] = useState('');
+  const [editingPersonId, setEditingPersonId] = useState(null);
 
   // Catalog Filters
   const [catalogSearch, setCatalogSearch] = useState('');
@@ -868,7 +1008,7 @@ export default function App() {
   };
 
   // --------------------------------------------------------------------------
-  // FIREBASE AUTH LIFECYCLE (RULE 3: AUTH FIRST)
+  // FIREBASE AUTH LIFECYCLE
   // --------------------------------------------------------------------------
   useEffect(() => {
     let isMounted = true;
@@ -922,8 +1062,7 @@ export default function App() {
   }, []);
 
   // --------------------------------------------------------------------------
-  // FIRESTORE REAL-TIME LISTENER: USER'S PERSONAL BASTIONS (RULE 1 & 2)
-  // Path: /artifacts/{appId}/users/{userId}/bastions
+  // FIRESTORE REAL-TIME LISTENER: USER'S PERSONAL BASTIONS
   // --------------------------------------------------------------------------
   useEffect(() => {
     if (!user) return;
@@ -942,11 +1081,11 @@ export default function App() {
         setSyncStatus('synced');
 
         if (docsList.length === 0) {
-          // Seed initial starter bastion for new cloud user
+          // Seed a completely blank Bastion for brand-new cloud users
           const initialId = 'bastion_' + generateId();
           const starterPayload = {
             id: initialId,
-            ...JSON.parse(JSON.stringify(PRESET_TEMPLATES.starter_keep)),
+            ...createBlankBastionState(user.displayName || ''),
             ownerUid: user.uid,
             ownerEmail: user.email || 'Guest Adventurer',
             updatedAt: Date.now(),
@@ -959,7 +1098,6 @@ export default function App() {
             starterPayload
           ).catch((e) => console.error('Seed bastion error:', e));
         } else {
-          // Find currently active bastion or default to first
           const currentMatch =
             docsList.find((b) => b.id === activeBastionId) || docsList[0];
 
@@ -967,10 +1105,18 @@ export default function App() {
             if (currentMatch.id !== activeBastionId) {
               setActiveBastionId(currentMatch.id);
             }
-            const serialized = JSON.stringify(currentMatch);
+            const normalizedMatch = {
+              keyPersonnel: [],
+              ...currentMatch,
+              specialFacilities: (currentMatch.specialFacilities || []).map((sp) => ({
+                assignedPersonnelIds: [],
+                ...sp,
+              })),
+            };
+            const serialized = JSON.stringify(normalizedMatch);
             if (serialized !== lastRemoteJsonRef.current) {
               lastRemoteJsonRef.current = serialized;
-              setBastion(currentMatch);
+              setBastion(normalizedMatch);
             }
           }
         }
@@ -1000,6 +1146,7 @@ export default function App() {
       try {
         const payload = {
           ...bastion,
+          keyPersonnel: bastion.keyPersonnel || [],
           ownerUid: user.uid,
           ownerDisplayName:
             user.displayName || (user.email ? user.email.split('@')[0] : 'Guest Player'),
@@ -1021,7 +1168,6 @@ export default function App() {
         await setDoc(userDocRef, payload, { merge: true });
 
         // 2. If linked to a Multiplayer Campaign Code, sync to shared Campaign collection
-        // Path: /artifacts/{appId}/public/data/campaign_bastions (filtered in JS by campaignCode)
         const cleanCode = normalizeCampaignCode(bastion.campaignCode);
         if (cleanCode) {
           const sharedDocId = `${cleanCode}_${user.uid}_${bastion.id}`;
@@ -1058,8 +1204,7 @@ export default function App() {
   }, [bastion, user]);
 
   // --------------------------------------------------------------------------
-  // FIRESTORE REAL-TIME LISTENER: MULTIPLAYER CAMPAIGN SYNC (RULE 1 & 2)
-  // Fetch all from /artifacts/{appId}/public/data/campaign_bastions & filter in JS
+  // FIRESTORE REAL-TIME LISTENER: MULTIPLAYER CAMPAIGN SYNC
   // --------------------------------------------------------------------------
   const activeCampaignCode = normalizeCampaignCode(bastion.campaignCode);
 
@@ -1163,14 +1308,18 @@ export default function App() {
   const handleCreateNewCloudBastion = async (presetKey = 'blank_bastion') => {
     if (!user) return;
     const newId = 'bastion_' + generateId();
-    const template = JSON.parse(JSON.stringify(PRESET_TEMPLATES[presetKey] || PRESET_TEMPLATES.blank_bastion));
+    const baseTemplate =
+      presetKey === 'blank_bastion'
+        ? createBlankBastionState(user.displayName || '')
+        : JSON.parse(JSON.stringify(PRESET_TEMPLATES[presetKey]));
+
     const newBastionObj = {
       id: newId,
-      ...template,
+      ...baseTemplate,
       bastionName:
         presetKey === 'blank_bastion'
-          ? `Bastion #${userBastions.length + 1}`
-          : template.bastionName,
+          ? `Unnamed Bastion #${userBastions.length + 1}`
+          : baseTemplate.bastionName,
       campaignCode: activeCampaignCode || '',
       ownerUid: user.uid,
       updatedAt: Date.now(),
@@ -1193,12 +1342,20 @@ export default function App() {
   };
 
   const handleSelectBastion = (targetBastion) => {
-    setActiveBastionId(targetBastion.id);
-    setBastion(targetBastion);
-    lastRemoteJsonRef.current = JSON.stringify(targetBastion);
+    const normalized = {
+      keyPersonnel: [],
+      ...targetBastion,
+      specialFacilities: (targetBastion.specialFacilities || []).map((sp) => ({
+        assignedPersonnelIds: [],
+        ...sp,
+      })),
+    };
+    setActiveBastionId(normalized.id);
+    setBastion(normalized);
+    lastRemoteJsonRef.current = JSON.stringify(normalized);
     setBastionSwitcherOpen(false);
     setActiveEventResult(null);
-    showToast(`Switched to ${targetBastion.bastionName}`, 'gold');
+    showToast(`Switched to ${normalized.bastionName}`, 'gold');
   };
 
   const handleDeleteCurrentBastion = async () => {
@@ -1312,14 +1469,25 @@ export default function App() {
     return bastion.specialFacilities.reduce((sum, inst) => {
       const cat = SPECIAL_FACILITIES_CATALOG.find((c) => c.id === inst.catalogId);
       if (!cat) return sum;
-      let count = cat.hirelings;
-      if (inst.space === 'Vast') {
-        if (cat.id === 'library') count += 1;
-        if (cat.id === 'workshop') count += 2;
-        if (cat.id === 'pub') count += 3;
-      }
-      return sum + count;
+      return sum + getFacilityHirelingCap(inst, cat);
     }, 0);
+  }, [bastion.specialFacilities]);
+
+  const keyPersonnelList = useMemo(
+    () => bastion.keyPersonnel || [],
+    [bastion.keyPersonnel]
+  );
+
+  // Map each personId -> array of assigned facility customNames
+  const personnelAssignmentsMap = useMemo(() => {
+    const map = {};
+    bastion.specialFacilities.forEach((inst) => {
+      (inst.assignedPersonnelIds || []).forEach((pid) => {
+        if (!map[pid]) map[pid] = [];
+        map[pid].push({ uid: inst.uid, name: inst.customName });
+      });
+    });
+    return map;
   }, [bastion.specialFacilities]);
 
   const floorplanStats = useMemo(() => {
@@ -1362,16 +1530,24 @@ export default function App() {
   };
 
   const handleLoadPreset = (presetKey) => {
-    const template = PRESET_TEMPLATES[presetKey];
+    const template =
+      presetKey === 'blank_bastion'
+        ? createBlankBastionState(bastion.ownerName || '')
+        : JSON.parse(JSON.stringify(PRESET_TEMPLATES[presetKey]));
     if (!template) return;
     setBastion((prev) => ({
-      ...JSON.parse(JSON.stringify(template)),
+      ...template,
       id: prev.id,
       campaignCode: prev.campaignCode || '',
     }));
     setPresetsOpen(false);
     setActiveEventResult(null);
-    showToast(`Applied template: ${template.bastionName}`, 'gold');
+    showToast(
+      presetKey === 'blank_bastion'
+        ? 'Reset Bastion to a clean blank slate!'
+        : `Applied template: ${template.bastionName}`,
+      'gold'
+    );
   };
 
   const handleExportJSON = () => {
@@ -1402,7 +1578,12 @@ export default function App() {
           throw new Error('Invalid Bastion JSON structure.');
         }
         setBastion((prev) => ({
+          keyPersonnel: [],
           ...imported,
+          specialFacilities: (imported.specialFacilities || []).map((sp) => ({
+            assignedPersonnelIds: [],
+            ...sp,
+          })),
           id: prev.id,
           campaignCode: imported.campaignCode ?? prev.campaignCode ?? '',
         }));
@@ -1414,6 +1595,141 @@ export default function App() {
     };
     reader.readAsText(file);
     e.target.value = '';
+  };
+
+  // ==========================================================================
+  // KEY PERSONNEL & HIRELING ATTACHMENT HANDLERS
+  // ==========================================================================
+
+  const handleSaveKeyPerson = (e) => {
+    e.preventDefault();
+    if (!newPersonName.trim()) {
+      showToast('Enter a name for this NPC or hireling.', 'crimson');
+      return;
+    }
+
+    if (editingPersonId) {
+      setBastion((prev) => ({
+        ...prev,
+        keyPersonnel: (prev.keyPersonnel || []).map((p) =>
+          p.id === editingPersonId
+            ? {
+                ...p,
+                name: newPersonName.trim(),
+                role: newPersonRole.trim() || 'Specialist Hireling',
+                specialty: newPersonSpecialty.trim(),
+                notes: newPersonNotes.trim(),
+              }
+            : p
+        ),
+      }));
+      showToast(`Updated ${newPersonName.trim()}.`, 'gold');
+    } else {
+      const newPerson = {
+        id: 'kp_' + generateId(),
+        name: newPersonName.trim(),
+        role: newPersonRole.trim() || 'Specialist Hireling',
+        specialty: newPersonSpecialty.trim(),
+        notes: newPersonNotes.trim(),
+      };
+      setBastion((prev) => ({
+        ...prev,
+        keyPersonnel: [...(prev.keyPersonnel || []), newPerson],
+      }));
+      addLogEntry({
+        type: 'milestone',
+        title: `Recruited Key Personnel: ${newPerson.name}`,
+        details: `${newPerson.name} (${newPerson.role}) joined the Bastion roster.`,
+      });
+      showToast(`Added ${newPerson.name} to Key Personnel!`, 'emerald');
+    }
+
+    setEditingPersonId(null);
+    setNewPersonName('');
+    setNewPersonRole('');
+    setNewPersonSpecialty('');
+    setNewPersonNotes('');
+  };
+
+  const handleStartEditKeyPerson = (person) => {
+    setEditingPersonId(person.id);
+    setNewPersonName(person.name || '');
+    setNewPersonRole(person.role || '');
+    setNewPersonSpecialty(person.specialty || '');
+    setNewPersonNotes(person.notes || '');
+  };
+
+  const handleCancelEditKeyPerson = () => {
+    setEditingPersonId(null);
+    setNewPersonName('');
+    setNewPersonRole('');
+    setNewPersonSpecialty('');
+    setNewPersonNotes('');
+  };
+
+  const handleRemoveKeyPerson = (personId) => {
+    const target = keyPersonnelList.find((p) => p.id === personId);
+    setBastion((prev) => ({
+      ...prev,
+      keyPersonnel: (prev.keyPersonnel || []).filter((p) => p.id !== personId),
+      specialFacilities: prev.specialFacilities.map((sp) => ({
+        ...sp,
+        assignedPersonnelIds: (sp.assignedPersonnelIds || []).filter((id) => id !== personId),
+      })),
+    }));
+    if (editingPersonId === personId) {
+      handleCancelEditKeyPerson();
+    }
+    if (target) {
+      showToast(`Removed ${target.name} from roster.`, 'neutral');
+    }
+  };
+
+  const handleAttachPersonToFacility = (facilityUid, personId) => {
+    if (!personId) return;
+    const inst = bastion.specialFacilities.find((f) => f.uid === facilityUid);
+    const cat = SPECIAL_FACILITIES_CATALOG.find((c) => c.id === inst?.catalogId);
+    const person = keyPersonnelList.find((p) => p.id === personId);
+    if (!inst || !cat || !person) return;
+
+    const currentIds = inst.assignedPersonnelIds || [];
+    if (currentIds.includes(personId)) return;
+
+    const cap = getFacilityHirelingCap(inst, cat);
+    if (!bastion.dmOverride && currentIds.length >= cap) {
+      showToast(
+        `${inst.customName} is at full hireling capacity (${cap}/${cap}). Unassign someone or enable DM Override.`,
+        'crimson'
+      );
+      return;
+    }
+
+    setBastion((prev) => ({
+      ...prev,
+      specialFacilities: prev.specialFacilities.map((f) =>
+        f.uid === facilityUid
+          ? { ...f, assignedPersonnelIds: [...(f.assignedPersonnelIds || []), personId] }
+          : f
+      ),
+    }));
+    showToast(`Attached ${person.name} to ${inst.customName}.`, 'emerald');
+  };
+
+  const handleDetachPersonFromFacility = (facilityUid, personId) => {
+    setBastion((prev) => ({
+      ...prev,
+      specialFacilities: prev.specialFacilities.map((f) =>
+        f.uid === facilityUid
+          ? {
+              ...f,
+              assignedPersonnelIds: (f.assignedPersonnelIds || []).filter(
+                (id) => id !== personId
+              ),
+            }
+          : f
+      ),
+    }));
+    showToast('Unassigned personnel from facility.', 'neutral');
   };
 
   // Add Special Facility
@@ -1436,7 +1752,8 @@ export default function App() {
       catalogId: catalogItem.id,
       customName: catalogItem.name,
       space: catalogItem.space,
-      hirelingNotes: `${catalogItem.hirelings} assigned hireling${catalogItem.hirelings > 1 ? 's' : ''}`,
+      assignedPersonnelIds: [],
+      hirelingNotes: '',
       damaged: false,
       assignedOrder: catalogItem.orders[0] || 'Idle',
     };
@@ -1592,7 +1909,11 @@ export default function App() {
         return;
       }
       if (inst.assignedOrder && inst.assignedOrder !== 'Idle') {
-        activeOrders.push(`${inst.customName} [${inst.assignedOrder}]`);
+        const assignedNames = (inst.assignedPersonnelIds || [])
+          .map((id) => keyPersonnelList.find((p) => p.id === id)?.name)
+          .filter(Boolean);
+        const leadSuffix = assignedNames.length > 0 ? ` led by ${assignedNames.join(', ')}` : '';
+        activeOrders.push(`${inst.customName} [${inst.assignedOrder}${leadSuffix}]`);
         if (inst.catalogId === 'barrack' && inst.assignedOrder === 'Recruit') {
           recruitedDefenders += 4;
         }
@@ -2047,7 +2368,7 @@ export default function App() {
                   {inspectedPartyBastion.bastionName}
                 </h2>
                 <p className="text-xs text-amber-200/90">
-                  Lord / Lady: <strong>{inspectedPartyBastion.ownerName}</strong> • Level{' '}
+                  Lord / Lady: <strong>{inspectedPartyBastion.ownerName || 'Unassigned'}</strong> • Level{' '}
                   {inspectedPartyBastion.characterLevel} • Turn {inspectedPartyBastion.turnCount}
                 </p>
               </div>
@@ -2085,11 +2406,15 @@ export default function App() {
             {/* Special Facilities List */}
             <div>
               <h3 className="text-xs font-bold uppercase tracking-wider text-stone-400 mb-2">
-                Special Facilities & Current Orders
+                Special Facilities & Assigned Personnel
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-60 overflow-y-auto pr-1">
                 {(inspectedPartyBastion.specialFacilities || []).map((inst) => {
                   const cat = SPECIAL_FACILITIES_CATALOG.find((c) => c.id === inst.catalogId);
+                  const cap = getFacilityHirelingCap(inst, cat);
+                  const staffNames = (inst.assignedPersonnelIds || [])
+                    .map((id) => (inspectedPartyBastion.keyPersonnel || []).find((p) => p.id === id)?.name)
+                    .filter(Boolean);
                   return (
                     <div
                       key={inst.uid}
@@ -2104,8 +2429,13 @@ export default function App() {
                         </span>
                       </div>
                       <div className="text-[11px] text-stone-400 mt-1">
-                        {cat?.name} • {inst.space} • {inst.hirelingNotes}
+                        {cat?.name} • {inst.space} • Staff {staffNames.length}/{cap}
                       </div>
+                      {staffNames.length > 0 && (
+                        <div className="text-[11px] text-emerald-300 mt-1">
+                          {staffNames.join(', ')}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -2149,7 +2479,7 @@ export default function App() {
       {/* ==================================================================== */}
       <header className="bg-[#161820] border-b border-[#d4af37]/25 shadow-xl">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5">
-          {/* Top Utility Strip: Branding + Cloud Account + Bastion Switcher + Presets + Export/Import + Rules */}
+          {/* Top Utility Strip */}
           <div className="flex flex-wrap items-center justify-between gap-3 pb-4 mb-4 border-b border-stone-800/90">
             <div className="flex items-center gap-2.5">
               <div className="p-2 rounded-lg bg-gradient-to-br from-[#d4af37]/20 to-[#9b2c2c]/20 border border-[#d4af37]/40">
@@ -2160,7 +2490,6 @@ export default function App() {
                   <span className="text-xs font-bold uppercase tracking-widest text-[#d4af37]">
                     D&D 5.5e • 2024 DMG Rules
                   </span>
-                  {/* Live Cloud Sync Pill */}
                   <span
                     className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
                       syncStatus === 'synced'
@@ -2225,7 +2554,7 @@ export default function App() {
                           <div className="truncate pr-2">
                             <div className="text-xs font-bold truncate">{b.bastionName}</div>
                             <div className="text-[11px] text-stone-400 truncate">
-                              Lvl {b.characterLevel} • {b.ownerName}
+                              Lvl {b.characterLevel} • {b.ownerName || 'Unassigned'}
                               {b.campaignCode ? ` • [${b.campaignCode}]` : ''}
                             </div>
                           </div>
@@ -2242,7 +2571,7 @@ export default function App() {
                         className="flex-1 flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-[#d4af37] hover:bg-amber-400 text-[#121318] font-bold text-xs transition"
                       >
                         <FolderPlus className="w-3.5 h-3.5" />
-                        <span>New Bastion</span>
+                        <span>New Blank Bastion</span>
                       </button>
                       {userBastions.length > 1 && (
                         <button
@@ -2274,11 +2603,18 @@ export default function App() {
                       Apply Preset to Active Bastion
                     </div>
                     <button
+                      onClick={() => handleLoadPreset('blank_bastion')}
+                      className="w-full text-left px-3.5 py-2.5 hover:bg-[#262936] transition border-b border-stone-800/60"
+                    >
+                      <div className="text-sm font-semibold text-stone-200">Reset to Blank Slate</div>
+                      <div className="text-xs text-stone-400">Empty stronghold, 0 GP, 0 facilities</div>
+                    </button>
+                    <button
                       onClick={() => handleLoadPreset('starter_keep')}
                       className="w-full text-left px-3.5 py-2.5 hover:bg-[#262936] transition border-b border-stone-800/60"
                     >
                       <div className="text-sm font-semibold text-amber-200">Level 5 Starter Keep</div>
-                      <div className="text-xs text-stone-400">Barracks, Smithy, 8 Defenders</div>
+                      <div className="text-xs text-stone-400">Barracks, Smithy, 3 Key Personnel</div>
                     </button>
                     <button
                       onClick={() => handleLoadPreset('adventurers_guildhall')}
@@ -2293,7 +2629,7 @@ export default function App() {
                     </button>
                     <button
                       onClick={() => handleLoadPreset('wizards_sanctum')}
-                      className="w-full text-left px-3.5 py-2.5 hover:bg-[#262936] transition border-b border-stone-800/60"
+                      className="w-full text-left px-3.5 py-2.5 hover:bg-[#262936] transition"
                     >
                       <div className="text-sm font-semibold text-amber-200">
                         Level 13 Wizard’s Sanctum
@@ -2301,13 +2637,6 @@ export default function App() {
                       <div className="text-xs text-stone-400">
                         Arcane Study, Vast Library, Archive, Observatory
                       </div>
-                    </button>
-                    <button
-                      onClick={() => handleLoadPreset('blank_bastion')}
-                      className="w-full text-left px-3.5 py-2.5 hover:bg-[#262936] transition"
-                    >
-                      <div className="text-sm font-semibold text-stone-300">Blank Bastion</div>
-                      <div className="text-xs text-stone-400">Fresh Level 5 deed & 1,000 GP</div>
                     </button>
                   </div>
                 )}
@@ -2608,9 +2937,9 @@ export default function App() {
                   </ul>
                 </div>
                 <div className="bg-[#121318] p-3.5 rounded-lg border border-stone-800">
-                  <h3 className="font-bold text-amber-300 mb-1.5">4. Attacks & Combining Bastions</h3>
+                  <h3 className="font-bold text-amber-300 mb-1.5">4. Attacks & Hireling Staffing</h3>
                   <p className="text-stone-300">
-                    During an <strong>Attack</strong> event, roll <strong>6d6</strong> (or <strong>6d8</strong> with a stocked Armory). Each <strong>1</strong> kills 1 Bastion Defender. If you have 0 Defenders, a random Special Facility is damaged and shut down until repaired (1 Bastion Turn). Party members may combine Bastions into a single shared stronghold!
+                    During an <strong>Attack</strong> event, roll <strong>6d6</strong> (or <strong>6d8</strong> with a stocked Armory). Each <strong>1</strong> kills 1 Bastion Defender. Each Special Facility provides a set number of hireling slots—add named NPCs to your <strong>Key Personnel</strong> roster and station them at matching facilities.
                   </p>
                 </div>
               </div>
@@ -2700,7 +3029,6 @@ export default function App() {
               </span>
             </button>
 
-            {/* NEW: MULTIPLAYER PARTY & CAMPAIGN LEDGER TAB */}
             <button
               onClick={() => setActiveTab('party')}
               className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition ${
@@ -2734,7 +3062,7 @@ export default function App() {
                   ? 'bg-purple-950/60 border-purple-500/60 text-purple-200'
                   : 'bg-[#1c1e26] border-stone-800 text-stone-400 hover:text-stone-200'
               }`}
-              title="Bypass level limits, slot caps, and treasury restrictions"
+              title="Bypass level limits, slot caps, hireling caps, and treasury restrictions"
             >
               {bastion.dmOverride ? (
                 <Unlock className="w-3.5 h-3.5 text-purple-400" />
@@ -2777,8 +3105,12 @@ export default function App() {
                     </span>
                   </div>
                   <div className="px-3 py-1.5 rounded-lg bg-[#121318] border border-stone-800">
-                    <span className="text-stone-400">Staff: </span>
-                    <span className="font-bold text-amber-200">{totalHirelings} Hirelings</span>
+                    <span className="text-stone-400">Hireling Slots: </span>
+                    <span className="font-bold text-amber-200">{totalHirelings} Total</span>
+                  </div>
+                  <div className="px-3 py-1.5 rounded-lg bg-[#121318] border border-stone-800">
+                    <span className="text-stone-400">Key Personnel: </span>
+                    <span className="font-bold text-emerald-300">{keyPersonnelList.length} Named</span>
                   </div>
                   <button
                     onClick={() => updateField('dmOverride', !bastion.dmOverride)}
@@ -2820,6 +3152,8 @@ export default function App() {
                     {bastion.specialFacilities.map((inst) => {
                       const cat = SPECIAL_FACILITIES_CATALOG.find((c) => c.id === inst.catalogId);
                       const spec = SPACE_SPECS[inst.space] || SPACE_SPECS.Roomy;
+                      const cap = getFacilityHirelingCap(inst, cat);
+                      const assignedCount = (inst.assignedPersonnelIds || []).length;
                       const sizeClasses =
                         inst.space === 'Vast'
                           ? 'w-full sm:w-64 min-h-[124px]'
@@ -2847,7 +3181,7 @@ export default function App() {
 
                           <div className="mt-2 flex items-center justify-between gap-1">
                             <span className="text-[10px] text-stone-400 truncate">
-                              {cat?.name} • {inst.space}
+                              {cat?.name} • Staff {assignedCount}/{cap}
                             </span>
                             {inst.damaged ? (
                               <span className="text-[10px] font-bold text-red-300 uppercase">
@@ -2897,12 +3231,12 @@ export default function App() {
               </div>
             </section>
 
-            {/* Sub-Tabs for Special vs Basic Facilities */}
+            {/* Sub-Tabs for Special Facilities, Basic Facilities & Key Personnel */}
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="inline-flex rounded-lg bg-[#1c1e26] p-1 border border-stone-800">
+              <div className="inline-flex flex-wrap rounded-lg bg-[#1c1e26] p-1 border border-stone-800 gap-1">
                 <button
                   onClick={() => setFacilitySubTab('special')}
-                  className={`px-4 py-2 rounded-md text-sm font-semibold transition flex items-center gap-2 ${
+                  className={`px-3.5 py-2 rounded-md text-sm font-semibold transition flex items-center gap-2 ${
                     facilitySubTab === 'special'
                       ? 'bg-[#9b2c2c] text-white shadow'
                       : 'text-stone-400 hover:text-stone-200'
@@ -2915,7 +3249,7 @@ export default function App() {
                 </button>
                 <button
                   onClick={() => setFacilitySubTab('basic')}
-                  className={`px-4 py-2 rounded-md text-sm font-semibold transition flex items-center gap-2 ${
+                  className={`px-3.5 py-2 rounded-md text-sm font-semibold transition flex items-center gap-2 ${
                     facilitySubTab === 'basic'
                       ? 'bg-[#9b2c2c] text-white shadow'
                       : 'text-stone-400 hover:text-stone-200'
@@ -2923,6 +3257,17 @@ export default function App() {
                 >
                   <Hammer className="w-4 h-4" />
                   <span>Basic Facilities ({bastion.basicFacilities.length})</span>
+                </button>
+                <button
+                  onClick={() => setFacilitySubTab('personnel')}
+                  className={`px-3.5 py-2 rounded-md text-sm font-semibold transition flex items-center gap-2 ${
+                    facilitySubTab === 'personnel'
+                      ? 'bg-[#9b2c2c] text-white shadow'
+                      : 'text-stone-400 hover:text-stone-200'
+                  }`}
+                >
+                  <Users className="w-4 h-4" />
+                  <span>Key Personnel ({keyPersonnelList.length})</span>
                 </button>
               </div>
 
@@ -2964,6 +3309,15 @@ export default function App() {
                       const cat = SPECIAL_FACILITIES_CATALOG.find((c) => c.id === inst.catalogId);
                       if (!cat) return null;
                       const spaceInfo = SPACE_SPECS[inst.space];
+                      const hirelingCap = getFacilityHirelingCap(inst, cat);
+                      const assignedIds = inst.assignedPersonnelIds || [];
+                      const assignedPeople = assignedIds
+                        .map((id) => keyPersonnelList.find((p) => p.id === id))
+                        .filter(Boolean);
+                      const availableToAssign = keyPersonnelList.filter(
+                        (p) => !assignedIds.includes(p.id)
+                      );
+                      const atStaffCap = !bastion.dmOverride && assignedPeople.length >= hirelingCap;
 
                       return (
                         <div
@@ -2986,6 +3340,15 @@ export default function App() {
                                     className={`text-[11px] font-semibold px-2 py-0.5 rounded border ${spaceInfo.color}`}
                                   >
                                     {inst.space} ({spaceInfo.squares} sq)
+                                  </span>
+                                  <span
+                                    className={`text-[11px] font-semibold px-2 py-0.5 rounded border ${
+                                      assignedPeople.length >= hirelingCap
+                                        ? 'bg-emerald-950/60 text-emerald-300 border-emerald-600/40'
+                                        : 'bg-stone-900 text-amber-200 border-stone-700'
+                                    }`}
+                                  >
+                                    Hirelings: {assignedPeople.length} / {hirelingCap}
                                   </span>
                                   {inst.damaged && (
                                     <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-red-900/70 text-red-100 border border-red-500 flex items-center gap-1">
@@ -3021,20 +3384,96 @@ export default function App() {
                               {cat.summary}
                             </p>
 
-                            {/* Hireling Assignment Input */}
-                            <div className="mt-3 bg-[#121318] p-2.5 rounded-lg border border-stone-800/90 flex items-center gap-2">
-                              <Users className="w-4 h-4 text-[#d4af37] shrink-0" />
-                              <input
-                                type="text"
-                                value={inst.hirelingNotes}
-                                onChange={(e) =>
-                                  handleUpdateSpecialFacility(inst.uid, {
-                                    hirelingNotes: e.target.value,
-                                  })
-                                }
-                                placeholder="Assign hireling names or notes..."
-                                className="w-full bg-transparent text-xs text-stone-200 focus:outline-none"
-                              />
+                            {/* Key Personnel Attachment Box */}
+                            <div className="mt-3 bg-[#121318] p-3 rounded-lg border border-stone-800/90 space-y-2.5">
+                              <div className="flex items-center justify-between">
+                                <span className="text-[11px] font-bold uppercase tracking-wider text-stone-400 flex items-center gap-1.5">
+                                  <Users className="w-3.5 h-3.5 text-[#d4af37]" />
+                                  <span>
+                                    Attached Key Personnel ({assignedPeople.length}/{hirelingCap} Hireling Slots)
+                                  </span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setFacilitySubTab('personnel')}
+                                  className="text-[11px] text-[#d4af37] hover:underline font-semibold"
+                                >
+                                  + Roster
+                                </button>
+                              </div>
+
+                              {/* Attached NPC Chips */}
+                              {assignedPeople.length > 0 ? (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {assignedPeople.map((person) => (
+                                    <span
+                                      key={person.id}
+                                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#1c1e26] border border-[#d4af37]/40 text-xs text-amber-100"
+                                      title={`${person.role}${person.specialty ? ` • ${person.specialty}` : ''}`}
+                                    >
+                                      <span className="font-semibold">{person.name}</span>
+                                      <span className="text-[10px] text-stone-400">
+                                        ({person.role})
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleDetachPersonFromFacility(inst.uid, person.id)
+                                        }
+                                        className="text-stone-400 hover:text-red-400 ml-0.5"
+                                        title={`Unassign ${person.name}`}
+                                      >
+                                        <X className="w-3 h-3" />
+                                      </button>
+                                    </span>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="text-[11px] text-stone-500 italic">
+                                  No named Key Personnel attached yet ({hirelingCap} slot{hirelingCap > 1 ? 's' : ''} available).
+                                </div>
+                              )}
+
+                              {/* Attach Dropdown */}
+                              {keyPersonnelList.length === 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setFacilitySubTab('personnel')}
+                                  className="w-full py-1.5 px-2.5 rounded border border-dashed border-stone-700 hover:border-[#d4af37]/60 text-[11px] text-stone-400 hover:text-amber-200 transition text-left"
+                                >
+                                  Create Key Personnel in the roster tab to attach staff here →
+                                </button>
+                              ) : (
+                                <select
+                                  value=""
+                                  disabled={atStaffCap || availableToAssign.length === 0}
+                                  onChange={(e) =>
+                                    handleAttachPersonToFacility(inst.uid, e.target.value)
+                                  }
+                                  className="w-full bg-[#1c1e26] border border-stone-700 rounded-md px-2.5 py-1.5 text-xs text-stone-200 focus:border-[#d4af37] focus:outline-none disabled:opacity-50"
+                                >
+                                  <option value="">
+                                    {atStaffCap
+                                      ? `Full Capacity (${assignedPeople.length}/${hirelingCap} Hirelings)`
+                                      : availableToAssign.length === 0
+                                      ? 'All Key Personnel already attached here'
+                                      : `+ Attach Key Personnel (${hirelingCap - assignedPeople.length} slot${hirelingCap - assignedPeople.length === 1 ? '' : 's'} open)...`}
+                                  </option>
+                                  {availableToAssign.map((p) => {
+                                    const currentPosts = personnelAssignmentsMap[p.id] || [];
+                                    const postTag =
+                                      currentPosts.length > 0
+                                        ? ` [Assigned: ${currentPosts.map((x) => x.name).join(', ')}]`
+                                        : ' [Unassigned]';
+                                    return (
+                                      <option key={p.id} value={p.id}>
+                                        {p.name} — {p.role}
+                                        {postTag}
+                                      </option>
+                                    );
+                                  })}
+                                </select>
+                              )}
                             </div>
                           </div>
 
@@ -3247,6 +3686,200 @@ export default function App() {
                 </div>
               </div>
             )}
+
+            {/* KEY PERSONNEL ROSTER MANAGER */}
+            {facilitySubTab === 'personnel' && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                {/* Left: Add / Edit Key Person Form */}
+                <form
+                  onSubmit={handleSaveKeyPerson}
+                  className="lg:col-span-4 bg-[#1c1e26] rounded-xl border border-stone-800 p-5 space-y-4 h-fit"
+                >
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-base font-serif font-bold text-amber-200 flex items-center gap-2">
+                      <UserPlus className="w-4 h-4 text-[#d4af37]" />
+                      <span>{editingPersonId ? 'Edit Key Personnel' : 'Add Key Personnel'}</span>
+                    </h3>
+                    {editingPersonId && (
+                      <button
+                        type="button"
+                        onClick={handleCancelEditKeyPerson}
+                        className="text-xs text-stone-400 hover:text-white"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+
+                  <p className="text-xs text-stone-400">
+                    Record named hirelings, artisans, captains, or scholars. Attach them to Special Facilities up to each room’s hireling limit.
+                  </p>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-300 mb-1">
+                      Character / Hireling Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={newPersonName}
+                      onChange={(e) => setNewPersonName(e.target.value)}
+                      placeholder="e.g., Master Torin"
+                      className="w-full bg-[#121318] border border-stone-700 rounded-lg px-3 py-2 text-sm text-stone-100 focus:border-[#d4af37] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-300 mb-1">
+                      Role / Title
+                    </label>
+                    <input
+                      type="text"
+                      value={newPersonRole}
+                      onChange={(e) => setNewPersonRole(e.target.value)}
+                      placeholder="e.g., Master Blacksmith, Captain, Scribe"
+                      className="w-full bg-[#121318] border border-stone-700 rounded-lg px-3 py-2 text-sm text-stone-100 focus:border-[#d4af37] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-300 mb-1">
+                      Specialty / Tools / Expertise
+                    </label>
+                    <input
+                      type="text"
+                      value={newPersonSpecialty}
+                      onChange={(e) => setNewPersonSpecialty(e.target.value)}
+                      placeholder="e.g., Smith’s Tools, Arcana, Herbalism"
+                      className="w-full bg-[#121318] border border-stone-700 rounded-lg px-3 py-2 text-sm text-stone-100 focus:border-[#d4af37] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-300 mb-1">
+                      Background & Loyalty Notes
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={newPersonNotes}
+                      onChange={(e) => setNewPersonNotes(e.target.value)}
+                      placeholder="Personality, origin, or special perks..."
+                      className="w-full bg-[#121318] border border-stone-700 rounded-lg px-3 py-2 text-sm text-stone-100 focus:border-[#d4af37] focus:outline-none"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="w-full py-2.5 rounded-lg bg-[#d4af37] hover:bg-amber-400 text-[#121318] font-bold text-sm transition shadow-md"
+                  >
+                    {editingPersonId ? 'Save Changes' : 'Add to Bastion Roster'}
+                  </button>
+                </form>
+
+                {/* Right: Key Personnel Roster Cards */}
+                <div className="lg:col-span-8 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-[#1c1e26] px-4 py-3 rounded-xl border border-stone-800">
+                    <div className="text-xs text-stone-300">
+                      Total Hireling Capacity Across Special Facilities:{' '}
+                      <strong className="text-[#d4af37]">{totalHirelings}</strong>
+                    </div>
+                    <div className="text-xs text-stone-400">
+                      Named Key Personnel: <strong className="text-stone-200">{keyPersonnelList.length}</strong>
+                    </div>
+                  </div>
+
+                  {keyPersonnelList.length === 0 ? (
+                    <div className="bg-[#1c1e26] rounded-xl border border-stone-800 p-10 text-center">
+                      <Users className="w-10 h-10 text-[#d4af37]/60 mx-auto mb-3" />
+                      <h3 className="text-lg font-serif font-bold text-stone-200">
+                        No Key Personnel Added Yet
+                      </h3>
+                      <p className="text-sm text-stone-400 max-w-md mx-auto mt-1">
+                        Add your stronghold’s named hirelings, artisans, and officers on the left, then attach them to Special Facilities based on each room’s hireling slots.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {keyPersonnelList.map((person) => {
+                        const assignedPosts = personnelAssignmentsMap[person.id] || [];
+                        return (
+                          <div
+                            key={person.id}
+                            className="bg-[#1c1e26] rounded-xl border border-stone-800 hover:border-[#d4af37]/40 p-4 flex flex-col justify-between gap-3"
+                          >
+                            <div>
+                              <div className="flex items-start justify-between gap-2">
+                                <div>
+                                  <h4 className="font-serif font-bold text-base text-amber-100">
+{person.name}
+                                  </h4>
+                                  <div className="text-xs font-semibold text-[#d4af37] flex items-center gap-1 mt-0.5">
+                                    <Briefcase className="w-3 h-3" />
+                                    <span>{person.role}</span>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartEditKeyPerson(person)}
+                                    className="p-1.5 rounded-lg text-stone-400 hover:text-amber-200 hover:bg-stone-800 transition"
+                                    title="Edit person"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveKeyPerson(person.id)}
+                                    className="p-1.5 rounded-lg text-stone-500 hover:text-red-400 hover:bg-red-950/30 transition"
+                                    title="Remove from roster"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {person.specialty && (
+                                <div className="text-[11px] text-stone-300 mt-2">
+                                  <strong className="text-stone-400">Specialty:</strong>{' '}
+                                  {person.specialty}
+                                </div>
+                              )}
+
+                              {person.notes && (
+                                <p className="text-xs text-stone-400 mt-1.5 leading-relaxed">
+                                  {person.notes}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="pt-2.5 border-t border-stone-800/80 flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11px] text-stone-400">Stations:</span>
+                              {assignedPosts.length === 0 ? (
+                                <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-stone-900 text-stone-400 border border-stone-700">
+                                  Unassigned / Reserve
+                                </span>
+                              ) : (
+                                <div className="flex flex-wrap gap-1">
+                                  {assignedPosts.map((post) => (
+                                    <span
+                                      key={post.uid}
+                                      className="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-950/60 text-emerald-300 border border-emerald-600/40"
+                                    >
+                                      {post.name}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -3255,7 +3888,6 @@ export default function App() {
         {/* ------------------------------------------------------------------ */}
         {activeTab === 'catalog' && (
           <div className="space-y-5">
-            {/* Filter & Search Bar */}
             <div className="bg-[#1c1e26] rounded-xl border border-stone-800 p-4 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
               <div className="relative flex-1">
                 <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -3304,7 +3936,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Catalog Cards Grid */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {filteredCatalog.map((item) => {
                 const levelLocked = bastion.characterLevel < item.level;
@@ -3423,7 +4054,6 @@ export default function App() {
         {/* ------------------------------------------------------------------ */}
         {activeTab === 'turns' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* LEFT COLUMN: Issue Orders to Active Special Facilities */}
             <div className="lg:col-span-7 space-y-4">
               <div className="bg-[#1c1e26] rounded-xl border border-[#d4af37]/30 p-5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-stone-800">
@@ -3449,7 +4079,6 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Facility Order Rows */}
                 <div className="mt-4 space-y-3">
                   {bastion.specialFacilities.length === 0 ? (
                     <div className="p-6 text-center text-sm text-stone-400 border border-dashed border-stone-700 rounded-lg">
@@ -3513,7 +4142,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* RIGHT COLUMN: Maintain Order & 2024 DMG d100 Bastion Events Simulator */}
             <div className="lg:col-span-5 space-y-4">
               <div className="bg-gradient-to-b from-[#1e2029] to-[#171920] rounded-xl border border-[#9b2c2c]/60 p-5 shadow-xl">
                 <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-red-300 mb-1">
@@ -3541,7 +4169,6 @@ export default function App() {
                   </span>
                 </button>
 
-                {/* Animated d100 Display & Event Outcome Card */}
                 {(isRollingEvent || activeEventResult) && (
                   <div className="mt-5 p-4 rounded-xl bg-[#121318] border border-[#d4af37]/50 space-y-3">
                     <div className="flex items-center justify-between">
@@ -3587,7 +4214,6 @@ export default function App() {
                           </p>
                         </div>
 
-                        {/* Interactive Resolution Controls */}
                         {!activeEventResult.resolved ? (
                           <div className="pt-2 space-y-2">
                             {activeEventResult.event.effectType === 'attack' && (
@@ -3700,7 +4326,6 @@ export default function App() {
                 )}
               </div>
 
-              {/* Compact Reference Table of 2024 Bastion Events */}
               <div className="bg-[#1c1e26] rounded-xl border border-stone-800 p-4">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-stone-400 mb-2.5">
                   2024 DMG Bastion Events Table (d100)
@@ -3732,7 +4357,6 @@ export default function App() {
         {/* ------------------------------------------------------------------ */}
         {activeTab === 'chronicle' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Add Custom DM / Session Note */}
             <form
               onSubmit={handleAddCustomNote}
               className="lg:col-span-4 bg-[#1c1e26] rounded-xl border border-stone-800 p-5 space-y-3 h-fit"
@@ -3779,7 +4403,6 @@ export default function App() {
               </button>
             </form>
 
-            {/* Timeline Log Feed */}
             <div className="lg:col-span-8 space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-lg font-serif font-bold text-stone-100">
@@ -3841,7 +4464,6 @@ export default function App() {
         {/* ------------------------------------------------------------------ */}
         {activeTab === 'party' && (
           <div className="space-y-6">
-            {/* Top Campaign Connection & Invite Banner */}
             <section className="bg-[#1c1e26] rounded-xl border border-[#d4af37]/40 p-5 shadow-lg">
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
                 <div className="lg:col-span-6 space-y-1.5">
@@ -3857,7 +4479,6 @@ export default function App() {
                   </p>
                 </div>
 
-                {/* Join or Create Campaign Controls */}
                 <div className="lg:col-span-6">
                   {activeCampaignCode ? (
                     <div className="p-4 rounded-xl bg-[#121318] border border-emerald-600/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -3927,7 +4548,6 @@ export default function App() {
               </div>
             </section>
 
-            {/* Party Bastions Live Grid */}
             {activeCampaignCode && (
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3963,7 +4583,6 @@ export default function App() {
                           }`}
                         >
                           <div>
-                            {/* Header Badges */}
                             <div className="flex items-center justify-between gap-2 mb-2">
                               <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-[#d4af37]/15 text-[#d4af37] border border-[#d4af37]/30">
                                 Level {partyItem.characterLevel || 5} • Turn{' '}
@@ -3984,10 +4603,9 @@ export default function App() {
                               {partyItem.bastionName}
                             </h4>
                             <p className="text-xs text-amber-200/85 mb-3">
-                              Lord / Lady: <strong>{partyItem.ownerName}</strong>
+                              Lord / Lady: <strong>{partyItem.ownerName || 'Unassigned'}</strong>
                             </p>
 
-                            {/* Treasury & Defenders Pill Row */}
                             <div className="grid grid-cols-2 gap-2 mb-3">
                               <div className="px-2.5 py-1.5 rounded-lg bg-[#121318] border border-stone-800 flex items-center justify-between text-xs">
                                 <span className="text-stone-400">Treasury</span>
@@ -4003,7 +4621,6 @@ export default function App() {
                               </div>
                             </div>
 
-                            {/* Special Facilities Summary Chips */}
                             <div className="mb-3">
                               <div className="text-[10px] uppercase tracking-wider font-bold text-stone-400 mb-1.5">
                                 Special Facilities ({specials.length})
@@ -4029,7 +4646,6 @@ export default function App() {
                               )}
                             </div>
 
-                            {/* Latest Chronicle Activity */}
                             {latestEvent && (
                               <div className="p-2.5 rounded-lg bg-[#121318]/90 border border-stone-800/80 text-[11px]">
                                 <div className="font-semibold text-stone-300 truncate">
