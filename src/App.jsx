@@ -637,7 +637,12 @@ function createBlankBastionState(ownerName = '') {
     specialFacilities: [],
     basicFacilities: [],
     chronicle: [],
+    vaultItems: [],
   };
+}
+function sanitizeBastionForPartySync(bastionState) {
+  const { vaultItems, ...sharedBastion } = bastionState || {};
+  return sharedBastion;
 }
 
 // ============================================================================
@@ -1054,6 +1059,81 @@ export default function App() {
   const [campaignSyncStatus, setCampaignSyncStatus] = useState('idle'); // 'idle' | 'live' | 'error'
   const [inspectedPartyBastion, setInspectedPartyBastion] = useState(null);
 
+  // Private Vault UI State (never shared with other players)
+  const [vaultName, setVaultName] = useState('');
+  const [vaultOrigin, setVaultOrigin] = useState('Facility-Crafted');
+  const [vaultDescription, setVaultDescription] = useState('');
+  const [vaultQuantity, setVaultQuantity] = useState(1);
+  const [vaultStackable, setVaultStackable] = useState(true);
+  const [withdrawAmounts, setWithdrawAmounts] = useState({});
+
+  const vaultItems = bastion.vaultItems || [];
+
+  const handleAddVaultItem = (e) => {
+    e.preventDefault();
+    const trimmedName = vaultName.trim();
+    if (!trimmedName) return;
+
+    const qty = vaultStackable ? Math.max(1, Number(vaultQuantity) || 1) : 1;
+
+    const newItem = {
+      id: `vault_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      name: trimmedName,
+      origin: vaultOrigin,
+      description: vaultDescription.trim(),
+      quantity: qty,
+      stackable: vaultStackable,
+    };
+
+    setBastion((prev) => ({
+      ...prev,
+      vaultItems: [newItem, ...(prev.vaultItems || [])],
+    }));
+
+    setVaultName('');
+    setVaultDescription('');
+    setVaultQuantity(1);
+    showToast(`Stored "${trimmedName}" in your private Vault.`, 'gold');
+  };
+
+  const handleWithdrawVaultItem = (item) => {
+    const currentQty = item.quantity || 1;
+    const requested = item.stackable
+      ? Math.max(1, Math.min(currentQty, Number(withdrawAmounts[item.id] ?? 1) || 1))
+      : currentQty;
+
+    setBastion((prev) => {
+      const updated = (prev.vaultItems || [])
+        .map((entry) => {
+          if (entry.id !== item.id) return entry;
+          if (!entry.stackable || requested >= (entry.quantity || 1)) {
+            return null;
+          }
+          return {
+            ...entry,
+            quantity: (entry.quantity || 1) - requested,
+          };
+        })
+        .filter(Boolean);
+
+      return {
+        ...prev,
+        vaultItems: updated,
+      };
+    });
+
+    setWithdrawAmounts((prev) => ({
+      ...prev,
+      [item.id]: 1,
+    }));
+
+    showToast(
+      item.stackable
+        ? `Took ${requested}× ${item.name} on adventure.`
+        : `Claimed ${item.name} for adventure.`,
+      'gold'
+    );
+  };
   // UI Navigation & Modal States
   const [activeTab, setActiveTab] = useState('blueprint'); // 'blueprint' | 'catalog' | 'turns' | 'chronicle' | 'party'
   const [facilitySubTab, setFacilitySubTab] = useState('special'); // 'special' | 'basic' | 'personnel'
@@ -1122,6 +1202,7 @@ export default function App() {
     const relX = clientX - rect.left;
     const relY = clientY - rect.top;
 
+    
     // Center the dragged room on the cursor/finger
     const rawX = Math.round(relX / cellSize - w / 2);
     const rawY = Math.round(relY / cellSize - h / 2);
@@ -3297,7 +3378,27 @@ export default function App() {
                 {bastion.chronicle.length}
               </span>
             </button>
-
+<button
+              type="button"
+              onClick={() => setActiveTab('vault')}
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition ${
+                activeTab === 'vault'
+                  ? 'bg-[#d4af37] text-[#121318] shadow-md shadow-[#d4af37]/20'
+                  : 'text-stone-300 hover:bg-[#1c1e26] hover:text-white'
+              }`}
+            >
+              <Lock className="w-4 h-4" />
+              <span>Vault</span>
+              <span
+                className={`text-xs px-1.5 py-0.5 rounded-full ${
+                  activeTab === 'vault'
+                    ? 'bg-[#121318]/20 text-[#121318]'
+                    : 'bg-stone-800 text-stone-300'
+                }`}
+              >
+                {vaultItems.length}
+              </span>
+            </button>
             <button
               onClick={() => setActiveTab('party')}
               className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition ${
@@ -4787,6 +4888,174 @@ export default function App() {
           </div>
         )}
 
+{/* ------------------------------------------------------------------ */}
+        {/* TAB: PRIVATE BASTION VAULT                                         */}
+        {/* ------------------------------------------------------------------ */}
+        {activeTab === 'vault' && (
+          <section className="bg-[#1c1e26] rounded-xl border border-[#d4af37]/30 p-5 shadow-lg space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 pb-3">
+              <div>
+                <h2 className="text-lg font-serif font-bold text-amber-100">
+                  Private Bastion Vault
+                </h2>
+                <p className="text-xs text-stone-400">
+                  Personal storage only—hidden from other players and excluded from Party &amp; Campaign Sync.
+                </p>
+              </div>
+            </div>
+
+            {/* Add Item Form: Name, Origin, Description */}
+            <form onSubmit={handleAddVaultItem} className="grid grid-cols-1 md:grid-cols-12 gap-3">
+              <div className="md:col-span-4">
+                <label className="block text-[11px] uppercase tracking-wider font-bold text-stone-400 mb-1">
+                  Name
+                </label>
+                <input
+                  type="text"
+                  value={vaultName}
+                  onChange={(e) => setVaultName(e.target.value)}
+                  placeholder="e.g., Potion of Greater Healing"
+                  className="w-full px-3 py-2 rounded-lg bg-[#121318] border border-stone-700 text-sm text-stone-100"
+                  required
+                />
+              </div>
+
+              <div className="md:col-span-3">
+                <label className="block text-[11px] uppercase tracking-wider font-bold text-stone-400 mb-1">
+                  Origin
+                </label>
+                <select
+                  value={vaultOrigin}
+                  onChange={(e) => setVaultOrigin(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-[#121318] border border-stone-700 text-sm text-stone-100"
+                >
+                  <option value="Facility-Crafted">Facility-Crafted</option>
+                  <option value="Party Stash">Party Stash</option>
+                </select>
+              </div>
+
+              <div className="md:col-span-3">
+                <label className="block text-[11px] uppercase tracking-wider font-bold text-stone-400 mb-1">
+                  Description
+                </label>
+                <input
+                  type="text"
+                  value={vaultDescription}
+                  onChange={(e) => setVaultDescription(e.target.value)}
+                  placeholder="Notes, effects, or adventure plans"
+                  className="w-full px-3 py-2 rounded-lg bg-[#121318] border border-stone-700 text-sm text-stone-100"
+                />
+              </div>
+
+              <div className="md:col-span-2 flex flex-col justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-xs text-stone-300">
+                    <input
+                      type="checkbox"
+                      checked={vaultStackable}
+                      onChange={(e) => setVaultStackable(e.target.checked)}
+                      className="rounded border-stone-600"
+                    />
+                    Stackable
+                  </label>
+                  {vaultStackable && (
+                    <input
+                      type="number"
+                      min="1"
+                      value={vaultQuantity}
+                      onChange={(e) => setVaultQuantity(e.target.value)}
+                      className="w-16 px-2 py-1 rounded bg-[#121318] border border-stone-700 text-xs text-stone-100"
+                      aria-label="Quantity"
+                    />
+                  )}
+                </div>
+                <button
+                  type="submit"
+                  className="w-full px-3 py-2 rounded-lg text-xs font-bold bg-[#d4af37] hover:bg-amber-400 text-[#121318] transition"
+                >
+                  Store in Vault
+                </button>
+              </div>
+            </form>
+
+            {/* Stored Vault Items */}
+            {vaultItems.length === 0 ? (
+              <div className="p-8 rounded-lg border border-dashed border-stone-700 text-center text-stone-400 text-sm">
+                Your private Vault is empty. Store facility-crafted items or gear between adventures.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {vaultItems.map((item) => {
+                  const isCrafted = item.origin === 'Facility-Crafted';
+                  const qty = item.quantity || 1;
+                  const selectedWithdraw = Math.max(
+                    1,
+                    Math.min(qty, Number(withdrawAmounts[item.id] ?? 1) || 1)
+                  );
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-lg bg-[#121318] border border-stone-800"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-serif font-bold text-amber-100 text-sm">
+                            {item.name}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border ${
+                              isCrafted
+                                ? 'bg-amber-500/15 text-amber-200 border-amber-500/40'
+                                : 'bg-sky-500/15 text-sky-200 border-sky-500/40'
+                            }`}
+                          >
+                            {item.origin}
+                          </span>
+                          {item.stackable && (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-stone-800 text-stone-300 border border-stone-700">
+                              Qty: {qty}
+                            </span>
+                          )}
+                        </div>
+                        {item.description && (
+                          <p className="text-xs text-stone-400">{item.description}</p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {item.stackable && qty > 1 && (
+                          <input
+                            type="number"
+                            min="1"
+                            max={qty}
+                            value={selectedWithdraw}
+                            onChange={(e) =>
+                              setWithdrawAmounts((prev) => ({
+                                ...prev,
+                                [item.id]: e.target.value,
+                              }))
+                            }
+                            className="w-16 px-2 py-1.5 rounded bg-[#1c1e26] border border-stone-700 text-xs text-stone-100 text-center"
+                            aria-label={`Quantity of ${item.name} to withdraw`}
+                          />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleWithdrawVaultItem(item)}
+                          className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-stone-800 hover:bg-stone-700 text-amber-200 border border-stone-600 transition"
+                        >
+                          {item.stackable && qty > 1 ? 'Withdraw' : 'Claim / Take'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+        
         {/* ------------------------------------------------------------------ */}
         {/* TAB 5: MULTIPLAYER PARTY & CAMPAIGN SYNC LEDGER                    */}
         {/* ------------------------------------------------------------------ */}
