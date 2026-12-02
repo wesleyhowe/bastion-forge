@@ -925,6 +925,97 @@ const PRESET_TEMPLATES = {
 };
 
 // ============================================================================
+// ARCHITECTURAL FLOORPLAN & GRID HELPERS
+// ============================================================================
+
+const FLOORPLAN_COLS = 18; // 18 columns × 5 ft = 90 ft wide blueprint canvas
+
+function getFacilityFootprint(space, rotation = 0) {
+  const base =
+    space === 'Vast'
+      ? { w: 6, h: 6 }
+      : space === 'Roomy'
+      ? { w: 4, h: 4 }
+      : { w: 2, h: 2 };
+
+  return rotation % 180 === 90 ? { w: base.h, h: base.w } : base;
+}
+
+function rectsOverlap(a, b) {
+  return (
+    a.x < b.x + b.w &&
+    a.x + a.w > b.x &&
+    a.y < b.y + b.h &&
+    a.y + a.h > b.y
+  );
+}
+
+function findNextOpenSpot(w, h, occupiedRects, cols = FLOORPLAN_COLS) {
+  const maxCols = Math.max(cols, w);
+  for (let y = 0; y < 80; y++) {
+    for (let x = 0; x <= maxCols - w; x++) {
+      const candidate = { x, y, w, h };
+      const collides = occupiedRects.some((occ) => rectsOverlap(candidate, occ));
+      if (!collides) {
+        return { x, y };
+      }
+    }
+  }
+  return { x: 0, y: 0 };
+}
+
+function ensureFloorplanCoordinates(specialFacilities = [], basicFacilities = [], cols = FLOORPLAN_COLS) {
+  const occupied = [];
+  let changed = false;
+
+  const normalizeList = (list) =>
+    list.map((item) => {
+      const rot = item.rotation || 0;
+      const { w, h } = getFacilityFootprint(item.space, rot);
+      const hasCoords =
+        typeof item.gridX === 'number' &&
+        Number.isFinite(item.gridX) &&
+        typeof item.gridY === 'number' &&
+        Number.isFinite(item.gridY);
+
+      if (hasCoords) {
+        const clampedX = Math.max(0, Math.min(cols - w, item.gridX));
+        const clampedY = Math.max(0, item.gridY);
+        const rect = { x: clampedX, y: clampedY, w, h };
+        if (clampedX !== item.gridX || clampedY !== item.gridY || item.rotation === undefined) {
+          changed = true;
+        }
+        occupied.push(rect);
+        return {
+          ...item,
+          gridX: clampedX,
+          gridY: clampedY,
+          rotation: rot,
+        };
+      }
+
+      changed = true;
+      const spot = findNextOpenSpot(w, h, occupied, cols);
+      occupied.push({ x: spot.x, y: spot.y, w, h });
+      return {
+        ...item,
+        gridX: spot.x,
+        gridY: spot.y,
+        rotation: rot,
+      };
+    });
+
+  const nextSpecials = normalizeList(specialFacilities);
+  const nextBasics = normalizeList(basicFacilities);
+
+  return {
+    changed,
+    specialFacilities: nextSpecials,
+    basicFacilities: nextBasics,
+  };
+}
+
+// ============================================================================
 // MAIN APPLICATION COMPONENT
 // ============================================================================
 
@@ -996,9 +1087,187 @@ export default function App() {
   const [customNoteTitle, setCustomNoteTitle] = useState('');
   const [customNoteBody, setCustomNoteBody] = useState('');
 
-  // Toast / Status Banner
+ // Toast / Status Banner
   const [toast, setToast] = useState(null);
   const fileInputRef = useRef(null);
+
+  // Architectural Floorplan Drag-and-Drop State
+  const floorplanGridRef = useRef(null);
+  const [dragPreview, setDragPreview] = useState(null);
+  // dragPreview shape: { kind: 'special' | 'basic', uid: string, x: number, y: number, w: number, h: number, hasConflict: boolean }
+
+  // Ensure any loaded/preset/new rooms without gridX/gridY get placed automatically
+  useEffect(() => {
+    const normalized = ensureFloorplanCoordinates(
+      bastion.specialFacilities || [],
+      bastion.basicFacilities || [],
+      FLOORPLAN_COLS
+    );
+    if (normalized.changed) {
+      setBastion((prev) => ({
+        ...prev,
+        specialFacilities: normalized.specialFacilities,
+        basicFacilities: normalized.basicFacilities,
+      }));
+    }
+  }, [bastion.specialFacilities, bastion.basicFacilities]);
+
+  const computeGridCellFromPointer = (clientX, clientY, w, h) => {
+    const gridEl = floorplanGridRef.current;
+    if (!gridEl) return { x: 0, y: 0 };
+    const rect = gridEl.getBoundingClientRect();
+    const cellSize = rect.width / FLOORPLAN_COLS;
+    if (!cellSize || cellSize <= 0) return { x: 0, y: 0 };
+
+    const relX = clientX - rect.left;
+    const relY = clientY - rect.top;
+
+    // Center the dragged room on the cursor/finger
+    const rawX = Math.round(relX / cellSize - w / 2);
+    const rawY = Math.round(relY / cellSize - h / 2);
+
+    const clampedX = Math.max(0, Math.min(FLOORPLAN_COLS - w, rawX));
+    const clampedY = Math.max(0, rawY);
+    return { x: clampedX, y: clampedY };
+  };
+
+  const checkRoomConflict = (candidate, ignoreKind, ignoreUid) => {
+    const allRooms = [
+      ...(bastion.specialFacilities || []).map((f) => ({ ...f, _kind: 'special' })),
+      ...(bastion.basicFacilities || []).map((f) => ({ ...f, _kind: 'basic' })),
+    ];
+
+    return allRooms.some((room) => {
+      if (room._kind === ignoreKind && room.uid === ignoreUid) return false;
+      const { w, h } = getFacilityFootprint(room.space, room.rotation || 0);
+      const otherRect = {
+        x: room.gridX ?? 0,
+        y: room.gridY ?? 0,
+        w,
+        h,
+      };
+      return rectsOverlap(candidate, otherRect);
+    });
+  };
+
+  const handleRoomPointerDown = (e, kind, item) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const { w, h } = getFacilityFootprint(item.space, item.rotation || 0);
+    const startX = item.gridX ?? 0;
+    const startY = item.gridY ?? 0;
+
+    let currentPreview = {
+      kind,
+      uid: item.uid,
+      x: startX,
+      y: startY,
+      w,
+      h,
+      hasConflict: false,
+    };
+    setDragPreview(currentPreview);
+
+    const handlePointerMove = (moveEvent) => {
+      const nextPos = computeGridCellFromPointer(
+        moveEvent.clientX,
+        moveEvent.clientY,
+        w,
+        h
+      );
+      const hasConflict = checkRoomConflict(
+        { x: nextPos.x, y: nextPos.y, w, h },
+        kind,
+        item.uid
+      );
+      currentPreview = {
+        kind,
+        uid: item.uid,
+        x: nextPos.x,
+        y: nextPos.y,
+        w,
+        h,
+        hasConflict,
+      };
+      setDragPreview(currentPreview);
+    };
+
+    const handlePointerUp = () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+
+      if (currentPreview && !currentPreview.hasConflict) {
+        const listKey = kind === 'special' ? 'specialFacilities' : 'basicFacilities';
+        setBastion((prev) => ({
+          ...prev,
+          [listKey]: (prev[listKey] || []).map((room) =>
+            room.uid === item.uid
+              ? { ...room, gridX: currentPreview.x, gridY: currentPreview.y }
+              : room
+          ),
+        }));
+      } else if (currentPreview?.hasConflict) {
+        showToast('Cannot drop room over an existing room!', 'crimson');
+      }
+
+      setDragPreview(null);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+  };
+
+  const handleRotateRoom = (e, kind, item) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const nextRotation = ((item.rotation || 0) + 90) % 360;
+    const { w, h } = getFacilityFootprint(item.space, nextRotation);
+    const clampedX = Math.max(0, Math.min(FLOORPLAN_COLS - w, item.gridX ?? 0));
+    const clampedY = Math.max(0, item.gridY ?? 0);
+
+    const hasConflict = checkRoomConflict(
+      { x: clampedX, y: clampedY, w, h },
+      kind,
+      item.uid
+    );
+
+    if (hasConflict && !bastion.dmOverride) {
+      showToast('Not enough open grid space to rotate here.', 'crimson');
+      return;
+    }
+
+    const listKey = kind === 'special' ? 'specialFacilities' : 'basicFacilities';
+    setBastion((prev) => ({
+      ...prev,
+      [listKey]: (prev[listKey] || []).map((room) =>
+        room.uid === item.uid
+          ? { ...room, rotation: nextRotation, gridX: clampedX, gridY: clampedY }
+          : room
+      ),
+    }));
+  };
+
+  const handleAutoArrangeFloorplan = () => {
+    const occupied = [];
+
+    const packList = (list) =>
+      list.map((item) => {
+        const rot = item.rotation || 0;
+        const { w, h } = getFacilityFootprint(item.space, rot);
+        const spot = findNextOpenSpot(w, h, occupied, FLOORPLAN_COLS);
+        occupied.push({ x: spot.x, y: spot.y, w, h });
+        return { ...item, gridX: spot.x, gridY: spot.y };
+      });
+
+    setBastion((prev) => ({
+      ...prev,
+      specialFacilities: packList(prev.specialFacilities || []),
+      basicFacilities: packList(prev.basicFacilities || []),
+    }));
+    showToast('Auto-arranged rooms onto the 5-ft blueprint grid!', 'gold');
+  };
 
   const showToast = (message, tone = 'gold') => {
     setToast({ message, tone, id: Date.now() });
@@ -3126,109 +3395,168 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Proportional Visual Floorplan Blueprint Canvas */}
-              <div className="mt-4">
-                <div className="text-[11px] uppercase tracking-wider font-bold text-stone-400 mb-2 flex items-center justify-between">
-                  <span>Proportional Room Layout Blueprint</span>
-                  <span className="text-stone-500">
-                    Cramped = 2×2 (4 sq) • Roomy = 4×4 (16 sq) • Vast = 6×6 (36 sq)
-                  </span>
-                </div>
+              {/* Interactive 5-Foot Grid Blueprint Canvas */}
+              {(() => {
+                const { w: dragW, h: dragH } = dragPreview
+                  ? { w: dragPreview.w, h: dragPreview.h }
+                  : { w: 0, h: 0 };
 
-                {bastion.specialFacilities.length === 0 && bastion.basicFacilities.length === 0 ? (
-                  <div className="p-8 rounded-lg border border-dashed border-stone-700 text-center text-stone-400 text-sm">
-                    Your Bastion blueprint is currently empty. Add Special or Basic facilities to populate the floorplan.
-                  </div>
-                ) : (
-                  <div
-                    className="p-4 rounded-xl bg-[#121318] border border-stone-800/90 flex flex-wrap gap-3 items-start"
-                    style={{
-                      backgroundImage:
-                        'radial-gradient(circle, rgba(212, 175, 55, 0.12) 1px, transparent 1px)',
-                      backgroundSize: '16px 16px',
-                    }}
-                  >
-                    {/* Render Special Facilities proportionally */}
-                    {bastion.specialFacilities.map((inst) => {
-                      const cat = SPECIAL_FACILITIES_CATALOG.find((c) => c.id === inst.catalogId);
-                      const spec = SPACE_SPECS[inst.space] || SPACE_SPECS.Roomy;
-                      const cap = getFacilityHirelingCap(inst, cat);
-                      const assignedCount = (inst.assignedPersonnelIds || []).length;
-                      const sizeClasses =
-                        inst.space === 'Vast'
-                          ? 'w-full sm:w-64 min-h-[124px]'
-                          : inst.space === 'Roomy'
-                          ? 'w-full sm:w-48 min-h-[96px]'
-                          : 'w-40 min-h-[76px]';
+                const allRooms = [
+                  ...(bastion.specialFacilities || []).map((f) => ({
+                    ...f,
+                    _kind: 'special',
+                  })),
+                  ...(bastion.basicFacilities || []).map((f) => ({
+                    ...f,
+                    _kind: 'basic',
+                  })),
+                ];
 
-                      return (
+                const maxBottomRow = allRooms.reduce((acc, room) => {
+                  const { h } = getFacilityFootprint(room.space, room.rotation || 0);
+                  const bottom = (room.gridY ?? 0) + h;
+                  return Math.max(acc, bottom);
+                }, 12);
+
+                const previewBottom = dragPreview ? dragPreview.y + dragH : 0;
+                const totalRows = Math.max(12, maxBottomRow + 2, previewBottom + 2);
+
+                return (
+                  <div className="mt-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                      <span className="text-[11px] uppercase tracking-wider font-bold text-stone-400">
+                        Click & Drag Rooms • 1 Tile = 5 ft × 5 ft ({FLOORPLAN_COLS * 5} ft wide grid)
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] text-stone-500 hidden sm:inline">
+                          Cramped = 2×2 • Roomy = 4×4 • Vast = 6×6
+                        </span>
+                        {allRooms.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleAutoArrangeFloorplan}
+                            className="px-2.5 py-1 rounded-md text-xs font-semibold bg-[#121318] hover:bg-stone-800 text-amber-200 border border-stone-700 transition"
+                          >
+                            Auto-Arrange Grid
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {allRooms.length === 0 ? (
+                      <div className="p-8 rounded-lg border border-dashed border-stone-700 text-center text-stone-400 text-sm">
+                        Your Bastion blueprint is currently empty. Add Special or Basic facilities to place and drag rooms on the 5-ft grid.
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto rounded-xl border border-stone-800 bg-[#121318] p-3 select-none">
                         <div
-                          key={inst.uid}
-                          className={`${sizeClasses} p-3 rounded-lg border transition relative flex flex-col justify-between ${
-                            inst.damaged
-                              ? 'bg-red-950/35 border-red-500/70'
-                              : 'bg-gradient-to-br from-[#232631] to-[#191b23] border-[#d4af37]/50 hover:border-[#d4af37]'
-                          }`}
+                          ref={floorplanGridRef}
+                          className="relative min-w-[640px]"
+                          style={{
+                            aspectRatio: `${FLOORPLAN_COLS} / ${totalRows}`,
+                            backgroundImage:
+                              'linear-gradient(to right, rgba(212, 175, 55, 0.09) 1px, transparent 1px), linear-gradient(to bottom, rgba(212, 175, 55, 0.09) 1px, transparent 1px)',
+                            backgroundSize: `${100 / FLOORPLAN_COLS}% ${100 / totalRows}%`,
+                          }}
                         >
-                          <div className="flex items-start justify-between gap-1">
-                            <span className="text-xs font-serif font-bold text-amber-100 leading-tight">
-                              {inst.customName}
-                            </span>
-                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#121318]/80 text-[#d4af37] shrink-0">
-                              {spec.squares}sq
-                            </span>
-                          </div>
+                          {/* Drop-Target Shadow Ghost While Dragging */}
+                          {dragPreview && (
+                            <div
+                              className={`absolute rounded-lg border-2 border-dashed pointer-events-none transition-all duration-75 z-10 flex items-center justify-center text-[11px] font-bold ${
+                                dragPreview.hasConflict
+                                  ? 'bg-red-500/20 border-red-400 text-red-200'
+                                  : 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                              }`}
+                              style={{
+                                left: `${(dragPreview.x / FLOORPLAN_COLS) * 100}%`,
+                                top: `${(dragPreview.y / totalRows) * 100}%`,
+                                width: `${(dragPreview.w / FLOORPLAN_COLS) * 100}%`,
+                                height: `${(dragPreview.h / totalRows) * 100}%`,
+                              }}
+                            >
+                              {dragPreview.hasConflict
+                                ? 'Blocked'
+                                : `(${dragPreview.x * 5}ft, ${dragPreview.y * 5}ft)`}
+                            </div>
+                          )}
 
-                          <div className="mt-2 flex items-center justify-between gap-1">
-                            <span className="text-[10px] text-stone-400 truncate">
-                              {cat?.name} • Staff {assignedCount}/{cap}
-                            </span>
-                            {inst.damaged ? (
-                              <span className="text-[10px] font-bold text-red-300 uppercase">
-                                Damaged
-                              </span>
-                            ) : (
-                              <span className="text-[10px] font-semibold text-amber-300/90">
-                                {inst.assignedOrder}
-                              </span>
-                            )}
-                          </div>
+                          {/* Placed Special & Basic Rooms */}
+                          {allRooms.map((room) => {
+                            const isSpecial = room._kind === 'special';
+                            const cat = isSpecial
+                              ? SPECIAL_FACILITIES_CATALOG.find((c) => c.id === room.catalogId)
+                              : null;
+                            const spec = SPACE_SPECS[room.space] || SPACE_SPECS.Roomy;
+                            const { w, h } = getFacilityFootprint(room.space, room.rotation || 0);
+                            const x = room.gridX ?? 0;
+                            const y = room.gridY ?? 0;
+                            const isDraggingThis =
+                              dragPreview?.kind === room._kind && dragPreview?.uid === room.uid;
+
+                            const cap = isSpecial ? getFacilityHirelingCap(room, cat) : 0;
+                            const staffCount = isSpecial
+                              ? (room.assignedPersonnelIds || []).length
+                              : 0;
+
+                            return (
+                              <div
+                                key={`${room._kind}_${room.uid}`}
+                                onPointerDown={(e) =>
+                                  handleRoomPointerDown(e, room._kind, room)
+                                }
+                                style={{
+                                  left: `${(x / FLOORPLAN_COLS) * 100}%`,
+                                  top: `${(y / totalRows) * 100}%`,
+                                  width: `${(w / FLOORPLAN_COLS) * 100}%`,
+                                  height: `${(h / totalRows) * 100}%`,
+                                }}
+                                className={`absolute p-2 rounded-lg border touch-none flex flex-col justify-between transition-shadow ${
+                                  isDraggingThis
+                                    ? 'cursor-grabbing z-20 opacity-90 shadow-2xl ring-2 ring-[#d4af37]'
+                                    : 'cursor-grab z-10 hover:z-20 hover:shadow-lg'
+                                } ${
+                                  room.damaged
+                                    ? 'bg-red-950/60 border-red-500/80 text-red-100'
+                                    : isSpecial
+                                    ? 'bg-gradient-to-br from-[#252834] to-[#191b24] border-[#d4af37]/60 hover:border-[#d4af37]'
+                                    : 'bg-[#1a1d26]/95 border-stone-600/80 hover:border-stone-400'
+                                }`}
+                                title={`${room.customName} (${w * 5}ft × ${h * 5}ft) — Drag to move`}
+                              >
+                                <div className="flex items-start justify-between gap-1 min-w-0">
+                                  <span className="text-[11px] sm:text-xs font-serif font-bold text-amber-100 leading-tight truncate">
+                                    {room.customName}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onPointerDown={(e) => e.stopPropagation()}
+                                    onClick={(e) => handleRotateRoom(e, room._kind, room)}
+                                    className="px-1 py-0.5 rounded bg-[#121318]/80 hover:bg-stone-800 text-[9px] font-mono text-stone-300 border border-stone-700 shrink-0"
+                                    title="Rotate 90°"
+                                  >
+                                    ↻
+                                  </button>
+                                </div>
+
+                                <div className="flex items-end justify-between gap-1 text-[9px] sm:text-[10px] leading-none">
+                                  <span className="text-stone-300 truncate">
+                                    {isSpecial
+                                      ? `${cat?.name || 'Special'} • ${staffCount}/${cap}`
+                                      : `${room.space}`}
+                                  </span>
+                                  <span className="font-mono text-[#d4af37] shrink-0">
+                                    {w}×{h}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
-                      );
-                    })}
-
-                    {/* Render Basic Facilities proportionally */}
-                    {bastion.basicFacilities.map((bf) => {
-                      const spec = SPACE_SPECS[bf.space] || SPACE_SPECS.Cramped;
-                      const sizeClasses =
-                        bf.space === 'Vast'
-                          ? 'w-full sm:w-60 min-h-[112px]'
-                          : bf.space === 'Roomy'
-                          ? 'w-44 min-h-[88px]'
-                          : 'w-36 min-h-[72px]';
-
-                      return (
-                        <div
-                          key={bf.uid}
-                          className={`${sizeClasses} p-2.5 rounded-lg border border-stone-700/80 bg-[#181a21]/90 flex flex-col justify-between`}
-                        >
-                          <div className="flex items-start justify-between gap-1">
-                            <span className="text-xs font-medium text-stone-200 leading-tight">
-                              {bf.customName}
-                            </span>
-                            <span className="text-[10px] font-mono px-1 py-0.5 rounded bg-stone-900 text-stone-400 shrink-0">
-                              {spec.squares}sq
-                            </span>
-                          </div>
-                          <div className="text-[10px] text-stone-500 mt-2">
-                            Basic • {bf.space}
-                          </div>
-                        </div>
-                      );
-                    })}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
+                );
+              })()}
             </section>
 
             {/* Sub-Tabs for Special Facilities, Basic Facilities & Key Personnel */}
