@@ -592,6 +592,7 @@ function getFacilityHirelingCap(inst, catalogItem) {
   if (!catalogItem) return 1;
   let cap = catalogItem.hirelings || 1;
   if (inst?.space === 'Vast') {
+    if (catalogItem.id === 'garden') cap += 1;
     if (catalogItem.id === 'library') cap += 1;
     if (catalogItem.id === 'workshop') cap += 2;
     if (catalogItem.id === 'pub') cap += 3;
@@ -644,7 +645,159 @@ function sanitizeBastionForPartySync(bastionState) {
   const { vaultItems, ...sharedBastion } = bastionState || {};
   return sharedBastion;
 }
+function appendVaultItemToList(existingItems = [], newItemInput) {
+  const cleanName = (newItemInput?.name || '').trim();
+  if (!cleanName) return existingItems;
 
+  const origin = newItemInput.origin || 'Facility-Crafted';
+  const description = (newItemInput.description || '').trim();
+  const stackable = newItemInput.stackable !== false;
+  const qtyToAdd = stackable ? Math.max(1, Number(newItemInput.quantity) || 1) : 1;
+
+  if (stackable) {
+    const existingIndex = existingItems.findIndex(
+      (item) =>
+        item.stackable &&
+        item.name.trim().toLowerCase() === cleanName.toLowerCase() &&
+        item.origin === origin
+    );
+
+    if (existingIndex !== -1) {
+      return existingItems.map((item, idx) =>
+        idx === existingIndex
+          ? {
+              ...item,
+              quantity: (item.quantity || 1) + qtyToAdd,
+              description: description || item.description,
+            }
+          : item
+      );
+    }
+  }
+
+  const createdEntry = {
+    id: `vault_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    name: cleanName,
+    origin,
+    description,
+    quantity: qtyToAdd,
+    stackable,
+  };
+
+  return [createdEntry, ...existingItems];
+}
+const GARDEN_CONVERSION_DAYS = 21;
+
+const GARDEN_PLOT_TYPES = {
+  decorative: {
+    label: 'Decorative',
+    summary: 'Flowers & topiaries — Harvest: 10 Floral Bouquets (5 GP each), 10 Perfume, or 10 Candles',
+    harvestChoices: [
+      {
+        id: 'bouquets',
+        label: '10× Exquisite Floral Bouquets (5 GP each)',
+        itemName: 'Exquisite Floral Bouquet',
+        quantity: 10,
+        stackable: true,
+        description: 'Exquisite floral bouquets harvested from the Bastion Decorative Garden (worth 5 GP each).',
+      },
+      {
+        id: 'perfume',
+        label: '10× Vials of Perfume',
+        itemName: 'Perfume',
+        quantity: 10,
+        stackable: true,
+        description: 'Fragrant perfume harvested from the Bastion Decorative Garden.',
+      },
+      {
+        id: 'candles',
+        label: '10× Candles',
+        itemName: 'Candle',
+        quantity: 10,
+        stackable: true,
+        description: 'Candles crafted and harvested from the Bastion Decorative Garden.',
+      },
+    ],
+  },
+  food: {
+    label: 'Food',
+    summary: 'Mushrooms & vegetables — Harvest: 100 days worth of Rations',
+    harvestChoices: [
+      {
+        id: 'rations_100',
+        label: '100× Rations (100 days worth)',
+        itemName: 'Rations',
+        quantity: 100,
+        stackable: true,
+        description: '100 days worth of rations harvested from the Bastion Food Garden.',
+      },
+    ],
+  },
+  herb: {
+    label: 'Herb',
+    summary: 'Medicinal herbs — Harvest: 10 Healer’s Kits or 1 Potion of Healing',
+    harvestChoices: [
+      {
+        id: 'healers_kits',
+        label: '10× Healer’s Kits',
+        itemName: "Healer's Kit",
+        quantity: 10,
+        stackable: true,
+        description: 'Ten Healer’s Kits prepared from medicinal herbs in the Bastion Herb Garden.',
+      },
+      {
+        id: 'potion_healing',
+        label: '1× Potion of Healing',
+        itemName: 'Potion of Healing',
+        quantity: 1,
+        stackable: true,
+        description: 'Potion of Healing brewed from medicinal herbs in the Bastion Herb Garden.',
+      },
+    ],
+  },
+  poison: {
+    label: 'Poison',
+    summary: 'Toxic plants & fungi — Harvest: 2 Antitoxin or 1 Basic Poison',
+    harvestChoices: [
+      {
+        id: 'antitoxin_2',
+        label: '2× Vials of Antitoxin',
+        itemName: 'Antitoxin',
+        quantity: 2,
+        stackable: true,
+        description: 'Two vials of Antitoxin extracted from Bastion Poison Garden plants.',
+      },
+      {
+        id: 'basic_poison_1',
+        label: '1× Vial of Basic Poison',
+        itemName: 'Basic Poison',
+        quantity: 1,
+        stackable: true,
+        description: 'One vial of Basic Poison extracted from Bastion Poison Garden plants.',
+      },
+    ],
+  },
+};
+
+function getDefaultGardenChoice(plotTypeKey) {
+  const typeDef = GARDEN_PLOT_TYPES[plotTypeKey] || GARDEN_PLOT_TYPES.food;
+  return typeDef.harvestChoices[0].id;
+}
+
+function getGardenPlotHarvestDrop(plotTypeKey, choiceId, plotLabelSuffix = '') {
+  const typeDef = GARDEN_PLOT_TYPES[plotTypeKey] || GARDEN_PLOT_TYPES.food;
+  const choiceDef =
+    typeDef.harvestChoices.find((c) => c.id === choiceId) || typeDef.harvestChoices[0];
+
+  return {
+    name: choiceDef.itemName,
+    quantity: choiceDef.quantity,
+    stackable: choiceDef.stackable,
+    description: plotLabelSuffix
+      ? `${choiceDef.description} (${plotLabelSuffix})`
+      : choiceDef.description,
+  };
+}
 // ============================================================================
 // PRESET TEMPLATES
 // ============================================================================
@@ -1134,6 +1287,41 @@ export default function App() {
       'gold'
     );
   };
+  const grantVaultItem = ({
+    name,
+    origin = 'Facility-Crafted',
+    description = '',
+    quantity = 1,
+    stackable = true,
+    silent = false,
+  }) => {
+    const cleanName = (name || '').trim();
+    if (!cleanName) return null;
+
+    const qty = stackable ? Math.max(1, Number(quantity) || 1) : 1;
+
+    setBastion((prev) => ({
+      ...prev,
+      vaultItems: appendVaultItemToList(prev.vaultItems || [], {
+        name: cleanName,
+        origin,
+        description,
+        quantity: qty,
+        stackable,
+      }),
+    }));
+
+    if (!silent) {
+      showToast(
+        qty > 1
+          ? `Stored ${qty}× ${cleanName} in your private Vault.`
+          : `Stored "${cleanName}" in your private Vault.`,
+        'gold'
+      );
+    }
+
+    return { name: cleanName, origin, description, quantity: qty, stackable };
+  };
   // UI Navigation & Modal States
   const [activeTab, setActiveTab] = useState('blueprint'); // 'blueprint' | 'catalog' | 'turns' | 'chronicle' | 'party'
   const [facilitySubTab, setFacilitySubTab] = useState('special'); // 'special' | 'basic' | 'personnel'
@@ -1151,6 +1339,10 @@ export default function App() {
   const [catalogSearch, setCatalogSearch] = useState('');
   const [catalogLevelFilter, setCatalogLevelFilter] = useState('ALL');
   const [catalogOrderFilter, setCatalogOrderFilter] = useState('ALL');
+
+  // Garden Initial Plot Picker Modal State (DMG 2024)
+  const [gardenSetupCatalogItem, setGardenSetupCatalogItem] = useState(null);
+  const [selectedInitialGardenType, setSelectedInitialGardenType] = useState('food');
 
   // Basic Facility Creator State
   const [newBasicType, setNewBasicType] = useState('bedroom');
@@ -2083,7 +2275,7 @@ export default function App() {
   };
 
   // Add Special Facility
-  const handleAddSpecialFacility = (catalogItem) => {
+ const handleAddSpecialFacility = (catalogItem, overrideExtraFields = null) => {
     const atSlotLimit = bastion.specialFacilities.length >= maxSpecialSlots;
     const levelTooLow = bastion.characterLevel < catalogItem.level;
 
@@ -2097,6 +2289,12 @@ export default function App() {
       return;
     }
 
+    if (catalogItem.id === 'garden' && !overrideExtraFields) {
+      setSelectedInitialGardenType('food');
+      setGardenSetupCatalogItem(catalogItem);
+      return;
+    }
+
     const newFacility = {
       uid: 'sp_' + generateId(),
       catalogId: catalogItem.id,
@@ -2106,6 +2304,7 @@ export default function App() {
       hirelingNotes: '',
       damaged: false,
       assignedOrder: catalogItem.orders[0] || 'Idle',
+      ...(overrideExtraFields || {}),
     };
 
     setBastion((prev) => ({
@@ -2113,15 +2312,77 @@ export default function App() {
       specialFacilities: [...prev.specialFacilities, newFacility],
     }));
 
+    const typeNote =
+      catalogItem.id === 'garden' && overrideExtraFields?.gardenType
+        ? ` (${GARDEN_PLOT_TYPES[overrideExtraFields.gardenType]?.label || 'Food'} plot)`
+        : '';
+
     addLogEntry({
       type: 'build',
-      title: `Added Special Facility: ${catalogItem.name}`,
-      details: `Constructed a ${catalogItem.space} ${catalogItem.name} (Level ${catalogItem.level} tier).`,
+      title: `Added Special Facility: ${catalogItem.name}${typeNote}`,
+      details: `Constructed a ${catalogItem.space} ${catalogItem.name}${typeNote} (Level ${catalogItem.level} tier).`,
     });
 
-    showToast(`Added ${catalogItem.name} to your Bastion!`, 'gold');
+    showToast(`Added ${catalogItem.name}${typeNote} to your Bastion!`, 'gold');
     setActiveTab('blueprint');
     setFacilitySubTab('special');
+  };
+
+  const handleConfirmAddGarden = (e) => {
+    e.preventDefault();
+    if (!gardenSetupCatalogItem) return;
+    const plotType = selectedInitialGardenType || 'food';
+    const itemToBuild = gardenSetupCatalogItem;
+    setGardenSetupCatalogItem(null);
+
+    handleAddSpecialFacility(itemToBuild, {
+      gardenType: plotType,
+      gardenChoice: getDefaultGardenChoice(plotType),
+      gardenSecondaryType: plotType,
+      gardenSecondaryChoice: getDefaultGardenChoice(plotType),
+      gardenConversionDaysRemaining: 0,
+    });
+  };
+
+  const handleChangeGardenPlotType = (uid, nextPlotType, isSecondary = false) => {
+    const inst = bastion.specialFacilities.find((f) => f.uid === uid);
+    if (!inst) return;
+
+    const currentType = isSecondary
+      ? inst.gardenSecondaryType || inst.gardenType || 'food'
+      : inst.gardenType || 'food';
+    if (currentType === nextPlotType) return;
+
+    const nextChoice = getDefaultGardenChoice(nextPlotType);
+    const typeLabel = GARDEN_PLOT_TYPES[nextPlotType]?.label || nextPlotType;
+
+    setBastion((prev) => ({
+      ...prev,
+      specialFacilities: prev.specialFacilities.map((f) => {
+        if (f.uid !== uid) return f;
+        return {
+          ...f,
+          ...(isSecondary
+            ? { gardenSecondaryType: nextPlotType, gardenSecondaryChoice: nextChoice }
+            : { gardenType: nextPlotType, gardenChoice: nextChoice }),
+          gardenConversionDaysRemaining: GARDEN_CONVERSION_DAYS,
+          assignedOrder: 'Idle',
+        };
+      }),
+    }));
+
+    addLogEntry({
+      type: 'build',
+      title: `Started Converting ${inst.customName} → ${typeLabel}`,
+      details: `Began converting ${inst.customName}${
+        isSecondary ? ' (Plot 2)' : ''
+      } to a ${typeLabel} Garden. Takes 21 days (3 Bastion turns); no other activity can occur here until complete.`,
+    });
+
+    showToast(
+      `Converting ${inst.customName} to ${typeLabel} (21 days / 3 turns; facility set to Idle).`,
+      'gold'
+    );
   };
 
   const handleRemoveSpecialFacility = (uid) => {
@@ -2157,7 +2418,21 @@ export default function App() {
       ...prev,
       treasury: prev.dmOverride && prev.treasury < cost ? prev.treasury : prev.treasury - cost,
       specialFacilities: prev.specialFacilities.map((f) =>
-        f.uid === uid ? { ...f, space: 'Vast' } : f
+        f.uid === uid
+          ? {
+              ...f,
+              space: 'Vast',
+              ...(f.catalogId === 'garden'
+                ? {
+                    gardenSecondaryType: f.gardenSecondaryType || f.gardenType || 'food',
+                    gardenSecondaryChoice:
+                      f.gardenSecondaryChoice ||
+                      f.gardenChoice ||
+                      getDefaultGardenChoice(f.gardenType || 'food'),
+                  }
+                : {}),
+            }
+          : f
       ),
     }));
 
@@ -2248,9 +2523,11 @@ export default function App() {
   // BASTION TURN & EVENTS SIMULATOR LOGIC
   // ==========================================================================
 
-  const handleResolveActiveTurn = () => {
+const handleResolveActiveTurn = () => {
     const activeOrders = [];
     const damagedFacilities = [];
+    const createdVaultDrops = [];
+    const gardenConversionUpdates = {};
     let recruitedDefenders = 0;
 
     bastion.specialFacilities.forEach((inst) => {
@@ -2258,12 +2535,57 @@ export default function App() {
         damagedFacilities.push(inst.customName);
         return;
       }
+
+      // Enforce 21-day Garden conversion rule (7 days per Bastion turn)
+      if (inst.catalogId === 'garden' && (inst.gardenConversionDaysRemaining || 0) > 0) {
+        const nextDays = Math.max(0, (inst.gardenConversionDaysRemaining || 0) - 7);
+        gardenConversionUpdates[inst.uid] = nextDays;
+        const targetLabel = GARDEN_PLOT_TYPES[inst.gardenType || 'food']?.label || 'Garden';
+        activeOrders.push(
+          nextDays === 0
+            ? `${inst.customName}: Conversion to ${targetLabel} complete! Ready for orders next turn.`
+            : `${inst.customName}: Converting to ${targetLabel} (${nextDays} days remaining — no orders allowed)`
+        );
+        return;
+      }
+
       if (inst.assignedOrder && inst.assignedOrder !== 'Idle') {
         const assignedNames = (inst.assignedPersonnelIds || [])
           .map((id) => keyPersonnelList.find((p) => p.id === id)?.name)
           .filter(Boolean);
-        const leadSuffix = assignedNames.length > 0 ? ` led by ${assignedNames.join(', ')}` : '';
-        activeOrders.push(`${inst.customName} [${inst.assignedOrder}${leadSuffix}]`);
+        const leadSuffix = assignedNames.length > 0 ? ` (Led by ${assignedNames.join(', ')})` : '';
+
+        let dropSuffix = '';
+        if (inst.catalogId === 'garden' && inst.assignedOrder === 'Harvest') {
+          const isVast = inst.space === 'Vast';
+          const primaryType = inst.gardenType || 'food';
+          const primaryChoice = inst.gardenChoice || getDefaultGardenChoice(primaryType);
+          const primaryDrop = getGardenPlotHarvestDrop(
+            primaryType,
+            primaryChoice,
+            isVast ? 'Vast Garden — Plot 1' : ''
+          );
+          createdVaultDrops.push(primaryDrop);
+
+          const dropLabels = [`${primaryDrop.quantity}× ${primaryDrop.name}`];
+
+          if (isVast) {
+            const secondaryType = inst.gardenSecondaryType || primaryType;
+            const secondaryChoice =
+              inst.gardenSecondaryChoice || getDefaultGardenChoice(secondaryType);
+            const secondaryDrop = getGardenPlotHarvestDrop(
+              secondaryType,
+              secondaryChoice,
+              'Vast Garden — Plot 2'
+            );
+            createdVaultDrops.push(secondaryDrop);
+            dropLabels.push(`${secondaryDrop.quantity}× ${secondaryDrop.name}`);
+          }
+
+          dropSuffix = ` → Vaulted ${dropLabels.join(' + ')}`;
+        }
+
+        activeOrders.push(`${inst.customName}: ${inst.assignedOrder}${dropSuffix}${leadSuffix}`);
         if (inst.catalogId === 'barrack' && inst.assignedOrder === 'Recruit') {
           recruitedDefenders += 4;
         }
@@ -2278,35 +2600,66 @@ export default function App() {
 
     const actualRecruited = newDefenderCount - bastion.defenders;
 
-    const orderSummary =
-      activeOrders.length > 0
-        ? `Orders executed: ${activeOrders.join(', ')}.`
-        : 'All Special Facilities remained Idle during this 7-day turn.';
-
-    const extraNotes = [];
+    const resourceChanges = [];
     if (actualRecruited > 0) {
-      extraNotes.push(`Barracks recruited +${actualRecruited} Bastion Defenders (Total: ${newDefenderCount}).`);
+      resourceChanges.push(`+${actualRecruited} Bastion Defenders (Total: ${newDefenderCount})`);
     }
     if (damagedFacilities.length > 0) {
-      extraNotes.push(`Shut down / damaged facilities skipped: ${damagedFacilities.join(', ')}.`);
+      resourceChanges.push(`Skipped Damaged Facilities: ${damagedFacilities.join(', ')}`);
     }
 
-    setBastion((prev) => ({
-      ...prev,
-      turnCount: nextTurn,
-      defenders: newDefenderCount,
-      chronicle: [
-        {
-          id: 'log_' + generateId(),
-          turn: prev.turnCount,
-          timestamp: `Days ${(prev.turnCount - 1) * 7 + 1}–${prev.turnCount * 7}`,
-          type: 'turn',
-          title: `Bastion Turn ${prev.turnCount} Resolved (Active Orders)`,
-          details: `${orderSummary} ${extraNotes.join(' ')}`.trim(),
-        },
-        ...prev.chronicle,
-      ],
-    }));
+    const orderSummary =
+      activeOrders.length > 0
+        ? `Orders executed: ${activeOrders.join('; ')}.`
+        : 'All Special Facilities remained Idle during this 7-day turn.';
+
+    setBastion((prev) => {
+      let nextVaultItems = prev.vaultItems || [];
+      createdVaultDrops.forEach((drop) => {
+        nextVaultItems = appendVaultItemToList(nextVaultItems, {
+          origin: 'Facility-Crafted',
+          ...drop,
+        });
+      });
+
+      const updatedSpecials = prev.specialFacilities.map((f) =>
+        Object.prototype.hasOwnProperty.call(gardenConversionUpdates, f.uid)
+          ? {
+              ...f,
+              gardenConversionDaysRemaining: gardenConversionUpdates[f.uid],
+              assignedOrder: 'Idle',
+            }
+          : f
+      );
+
+      return {
+        ...prev,
+        turnCount: nextTurn,
+        defenders: newDefenderCount,
+        specialFacilities: updatedSpecials,
+        vaultItems: nextVaultItems,
+        chronicle: [
+          {
+            id: 'log_' + generateId(),
+            turn: prev.turnCount,
+            timestamp: `Days ${(prev.turnCount - 1) * 7 + 1}–${prev.turnCount * 7}`,
+            type: 'turn',
+            title: `Bastion Turn ${prev.turnCount} Resolved (Active Orders)`,
+            details: `${orderSummary} ${resourceChanges.join(' • ')}`.trim(),
+            structured: {
+              ordersIssued: activeOrders,
+              itemsCreated: createdVaultDrops.map((d) =>
+                (d.quantity || 1) > 1 ? `${d.quantity}× ${d.name}` : d.name
+              ),
+              resourceChanges,
+              eventOutcome:
+                activeOrders.length === 0 ? 'Quiet week — no active facility orders issued.' : '',
+            },
+          },
+          ...prev.chronicle,
+        ],
+      };
+    });
 
     showToast(`Turn ${bastion.turnCount} complete! Advanced to Turn ${nextTurn}.`, 'gold');
   };
@@ -2824,6 +3177,84 @@ export default function App() {
         </div>
       )}
 
+{/* ==================================================================== */}
+      {/* INITIAL GARDEN TYPE PICKER MODAL (DMG 2024)                          */}
+      {/* ==================================================================== */}
+      {gardenSetupCatalogItem && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleConfirmAddGarden}
+            className="bg-[#1c1e26] border border-[#d4af37]/50 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between border-b border-stone-800 pb-3">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+                  2024 DMG • Special Facility Setup
+                </span>
+                <h2 className="text-xl font-serif font-bold text-stone-100 mt-0.5">
+                  Choose Your Garden Type
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGardenSetupCatalogItem(null)}
+                className="p-1 text-stone-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-stone-300 leading-relaxed">
+              When you add a <strong>Garden</strong> to your Bastion, choose one of the four plot types below. Changing a Garden to a different type later takes <strong>21 days</strong> (3 Bastion turns), during which no other activity can occur in this facility.
+            </p>
+
+            <div className="space-y-2">
+              {Object.entries(GARDEN_PLOT_TYPES).map(([key, def]) => (
+                <label
+                  key={key}
+                  className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition ${
+                    selectedInitialGardenType === key
+                      ? 'bg-emerald-950/40 border-emerald-500/70 text-emerald-100'
+                      : 'bg-[#121318] border-stone-800 text-stone-300 hover:border-stone-600'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="initialGardenType"
+                    value={key}
+                    checked={selectedInitialGardenType === key}
+                    onChange={() => setSelectedInitialGardenType(key)}
+                    className="mt-1"
+                  />
+                  <div>
+                    <div className="text-sm font-serif font-bold text-amber-100">
+                      {def.label} Garden
+                    </div>
+                    <div className="text-xs text-stone-400 mt-0.5">{def.summary}</div>
+                  </div>
+                </label>
+              ))}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setGardenSetupCatalogItem(null)}
+                className="px-4 py-2 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-300 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-[#d4af37] hover:bg-amber-400 text-[#121318] text-xs font-bold shadow"
+              >
+                Construct {GARDEN_PLOT_TYPES[selectedInitialGardenType]?.label} Garden
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      
       {/* ==================================================================== */}
       {/* 1. BASTION PROFILE & OVERVIEW HEADER                                 */}
       {/* ==================================================================== */}
@@ -3906,6 +4337,133 @@ export default function App() {
                             </div>
                           </div>
 
+{inst.catalogId === 'garden' && (() => {
+                              const daysLeft = inst.gardenConversionDaysRemaining || 0;
+                              const isConverting = daysLeft > 0;
+                              const isVast = inst.space === 'Vast';
+                              const plot1Type = inst.gardenType || 'food';
+                              const plot1Choice =
+                                inst.gardenChoice || getDefaultGardenChoice(plot1Type);
+                              const plot2Type = inst.gardenSecondaryType || plot1Type;
+                              const plot2Choice =
+                                inst.gardenSecondaryChoice || getDefaultGardenChoice(plot2Type);
+
+                              return (
+                                <div className="mt-3 bg-[#121318] p-3 rounded-lg border border-emerald-700/40 space-y-2.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                                      Garden Plot Configuration {isVast ? '(Vast: 2 Plots)' : '(Roomy: 1 Plot)'}
+                                    </span>
+                                    {isConverting ? (
+                                      <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-950/70 text-amber-200 border border-amber-500/50">
+                                        Converting: {daysLeft} days ({Math.ceil(daysLeft / 7)} turn{Math.ceil(daysLeft / 7) === 1 ? '' : 's'}) left
+                                      </span>
+                                    ) : (
+                                      <span className="text-[10px] text-stone-400">
+                                        Changing type takes 21 days (no activity)
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  {/* Plot 1 */}
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    <div>
+                                      <label className="block text-[10px] uppercase tracking-wider text-stone-400 mb-1">
+                                        {isVast ? 'Plot 1 Type' : 'Garden Type'}
+                                      </label>
+                                      <select
+                                        value={plot1Type}
+                                        disabled={isConverting}
+                                        onChange={(e) =>
+                                          handleChangeGardenPlotType(inst.uid, e.target.value, false)
+                                        }
+                                        className="w-full bg-[#1c1e26] border border-stone-700 rounded-md px-2.5 py-1.5 text-xs text-stone-200 disabled:opacity-50"
+                                      >
+                                        {Object.entries(GARDEN_PLOT_TYPES).map(([key, def]) => (
+                                          <option key={key} value={key}>
+                                            {def.label}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+
+                                    <div>
+                                      <label className="block text-[10px] uppercase tracking-wider text-stone-400 mb-1">
+                                        {isVast ? 'Plot 1 Harvest Yield' : 'Harvest Yield'}
+                                      </label>
+                                      <select
+                                        value={plot1Choice}
+                                        disabled={isConverting}
+                                        onChange={(e) =>
+                                          handleUpdateSpecialFacility(inst.uid, {
+                                            gardenChoice: e.target.value,
+                                          })
+                                        }
+                                        className="w-full bg-[#1c1e26] border border-emerald-700/50 rounded-md px-2.5 py-1.5 text-xs text-emerald-200 disabled:opacity-50"
+                                      >
+                                        {(GARDEN_PLOT_TYPES[plot1Type]?.harvestChoices || []).map(
+                                          (ch) => (
+                                            <option key={ch.id} value={ch.id}>
+                                              {ch.label}
+                                            </option>
+                                          )
+                                        )}
+                                      </select>
+                                    </div>
+                                  </div>
+
+                                  {/* Plot 2 (Only when Vast) */}
+                                  {isVast && (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-stone-800">
+                                      <div>
+                                        <label className="block text-[10px] uppercase tracking-wider text-stone-400 mb-1">
+                                          Plot 2 Type (Vast)
+                                        </label>
+                                        <select
+                                          value={plot2Type}
+                                          disabled={isConverting}
+                                          onChange={(e) =>
+                                            handleChangeGardenPlotType(inst.uid, e.target.value, true)
+                                          }
+                                          className="w-full bg-[#1c1e26] border border-stone-700 rounded-md px-2.5 py-1.5 text-xs text-stone-200 disabled:opacity-50"
+                                        >
+                                          {Object.entries(GARDEN_PLOT_TYPES).map(([key, def]) => (
+                                            <option key={key} value={key}>
+                                              {def.label}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </div>
+
+                                      <div>
+                                        <label className="block text-[10px] uppercase tracking-wider text-stone-400 mb-1">
+                                          Plot 2 Harvest Yield
+                                        </label>
+                                        <select
+                                          value={plot2Choice}
+                                          disabled={isConverting}
+                                          onChange={(e) =>
+                                            handleUpdateSpecialFacility(inst.uid, {
+                                              gardenSecondaryChoice: e.target.value,
+                                            })
+                                          }
+                                          className="w-full bg-[#1c1e26] border border-emerald-700/50 rounded-md px-2.5 py-1.5 text-xs text-emerald-200 disabled:opacity-50"
+                                        >
+                                          {(GARDEN_PLOT_TYPES[plot2Type]?.harvestChoices || []).map(
+                                            (ch) => (
+                                              <option key={ch.id} value={ch.id}>
+                                                {ch.label}
+                                              </option>
+                                            )
+                                          )}
+                                        </select>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
+
                           {/* Card Footer: Turn Order Selector + Enlarge + Damage Toggle */}
                           <div className="mt-4 pt-3 border-t border-stone-800/80 flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2">
@@ -4842,51 +5400,108 @@ export default function App() {
                 </span>
               </div>
 
-              {bastion.chronicle.map((entry) => (
-                <div
-                  key={entry.id}
-                  className="bg-[#1c1e26] rounded-xl border border-stone-800 p-4 flex gap-3.5"
-                >
-                  <div className="mt-0.5">
-                    <div
-                      className={`w-8 h-8 rounded-lg flex items-center justify-center border ${
-                        entry.type === 'event'
-                          ? 'bg-red-950/60 border-red-700/60 text-red-300'
-                          : entry.type === 'build'
-                          ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-300'
-                          : entry.type === 'turn'
-                          ? 'bg-amber-950/60 border-[#d4af37]/60 text-[#d4af37]'
-                          : 'bg-sky-950/60 border-sky-700/60 text-sky-300'
-                      }`}
-                    >
-                      {entry.type === 'event' ? (
-                        <Dices className="w-4 h-4" />
-                      ) : entry.type === 'build' ? (
-                        <Hammer className="w-4 h-4" />
-                      ) : entry.type === 'turn' ? (
-                        <Clock className="w-4 h-4" />
+              {bastion.chronicle.map((entry) => {
+                const s = entry.structured;
+
+                return (
+                  <div
+                    key={entry.id}
+                    className="bg-[#1c1e26] rounded-xl border border-stone-800 p-4 flex gap-3.5"
+                  >
+                    <div className="mt-0.5">
+                      <div
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center border ${
+                          entry.type === 'event'
+                            ? 'bg-red-950/60 border-red-700/60 text-red-300'
+                            : entry.type === 'build'
+                            ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-300'
+                            : entry.type === 'turn'
+                            ? 'bg-amber-950/60 border-[#d4af37]/60 text-[#d4af37]'
+                            : 'bg-sky-950/60 border-sky-700/60 text-sky-300'
+                        }`}
+                      >
+                        {entry.type === 'event' ? (
+                          <Dices className="w-4 h-4" />
+                        ) : entry.type === 'build' ? (
+                          <Hammer className="w-4 h-4" />
+                        ) : entry.type === 'turn' ? (
+                          <Clock className="w-4 h-4" />
+                        ) : (
+                          <ScrollText className="w-4 h-4" />
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex-1 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="font-serif font-bold text-stone-100 text-sm">
+                          {entry.title}
+                        </h3>
+                        <span className="text-[11px] font-mono text-stone-400">
+                          Turn {entry.turn} • {entry.timestamp}
+                        </span>
+                      </div>
+
+                      {s ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs">
+                          {s.ordersIssued?.length > 0 && (
+                            <div className="p-2.5 rounded-lg bg-[#121318] border border-stone-800/90">
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300/90 mb-1">
+                                Orders Issued
+                              </div>
+                              <ul className="space-y-0.5 text-stone-300">
+                                {s.ordersIssued.map((ord, idx) => (
+                                  <li key={idx}>• {ord}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+
+                          {s.itemsCreated?.length > 0 && (
+                            <div className="p-2.5 rounded-lg bg-[#121318] border border-[#d4af37]/30">
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-[#d4af37] mb-1">
+                                Stored in Private Vault
+                              </div>
+                              <ul className="space-y-0.5 text-amber-100">
+                                {s.itemsCreated.map((itemLabel, idx) => (
+                                  <li key={idx}>• {itemLabel}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+
+                          {s.resourceChanges?.length > 0 && (
+                            <div className="p-2.5 rounded-lg bg-[#121318] border border-stone-800/90">
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300/90 mb-1">
+                                Treasury &amp; Garrison
+                              </div>
+                              <ul className="space-y-0.5 text-stone-300">
+                                {s.resourceChanges.map((chg, idx) => (
+                                  <li key={idx}>• {chg}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+
+                          {s.eventOutcome && (
+                            <div className="p-2.5 rounded-lg bg-[#121318] border border-stone-800/90 sm:col-span-2">
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400 mb-0.5">
+                                Turn Notes
+                              </div>
+                              <p className="text-stone-300">{s.eventOutcome}</p>
+                            </div>
+                          )}
+                        </div>
                       ) : (
-                        <ScrollText className="w-4 h-4" />
+                        <p className="text-xs text-stone-300 leading-relaxed">{entry.details}</p>
                       )}
                     </div>
                   </div>
-
-                  <div className="flex-1">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="font-serif font-bold text-stone-100 text-sm">
-                        {entry.title}
-                      </h3>
-                      <span className="text-[11px] font-mono text-stone-400">
-                        Turn {entry.turn} • {entry.timestamp}
-                      </span>
-                    </div>
-                    <p className="text-xs text-stone-300 leading-relaxed mt-1">{entry.details}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+                );
+              })}
+         </div>
+       </div>
+     )}
 
 {/* ------------------------------------------------------------------ */}
         {/* TAB: PRIVATE BASTION VAULT                                         */}
@@ -5055,7 +5670,7 @@ export default function App() {
             )}
           </section>
         )}
-        
+
         {/* ------------------------------------------------------------------ */}
         {/* TAB 5: MULTIPLAYER PARTY & CAMPAIGN SYNC LEDGER                    */}
         {/* ------------------------------------------------------------------ */}
